@@ -1,0 +1,45 @@
+{
+  "sequence": ["chill", "staircase", "neha", "sehoon", "mocap", "jennifer", "midtown"],
+  "stops": {
+    "chill": {
+      "name": "Chill Space",
+      "ff": "This is the student relaxation area with a shuffleboard and comfortable seating where students can rest.",
+      "as": "Honestly, it lives up to the name. When deadlines pile up, people just come here to chill out, sink into the comfy seats, or play a quick round of shuffleboard. The joke is that the board has helped way more with stress than it has ever settled a real game."
+    },
+    "staircase": {
+      "name": "Spiral Staircase",
+      "ff": "This is the world's tallest spiral staircase: a 17-story spiral that links floors 5 through 21 through CODA's 'Collaborative Core,' with daylight pouring in and the views opening up the higher you climb.",
+      "as": "It's not just there to look cool. The whole 'Collaborative Core' around it was built so people from different teams actually run into each other on the stairs, instead of staying stuck in their own offices, so a quick walk up often turns into a chat and a new idea. That's really the point of it, even more than being the tallest one in the world."
+    },
+    "neha": {
+      "name": "Professor Neha's Lab",
+      "probe": "explore whether they use AI assistants or think tech can help people in healthcare/daily life (e.g., 'Do you use AI assistants like ChatGPT much? Think they could really help people, say in healthcare?').",
+      "ff": "This is Professor Neha Kumar's lab. She is an Associate Professor of Interactive Computing who studies human-centered computing and 'infrastructures of care': how technology can support global health, and the caregivers and communities who hold care together, especially in the Global South.",
+      "as": "A lot of this lab's work happens in people's homes and clinics, not at a desk. Studying Indian families caring for a relative with diabetes, they found the real caregiving happened at the dinner table, with families bending the doctor's advice to fit their own cooking. So they design for real home life, not just what works in a clinic."
+    },
+    "sehoon": {
+      "name": "Professor Sehoon's Lab",
+      "probe": "explore how into robots they are and what they think of robots that learn to move on their own (e.g., 'Are you into robots at all? What do you think about ones that learn to move by themselves?').",
+      "ff": "This is Professor Sehoon Ha's lab, focusing on robotics and reinforcement learning, with over 10 graduate students, and it is my home lab. With Professor Kim, he is also on a five-year project to make a humanoid hospital robot dependable in the real world, training it in simulation so it holds up in the chaos of a busy ward.",
+      "as": "This is my home lab, so I'm a little biased, but I'm proud of it! Professor Ha just got tenure, and you can really feel that energy in the team's robotics and reinforcement-learning work, like teaching robots to handle the messy, unpredictable real world. With over ten grad students, there's almost always something new being trained down the hall."
+    },
+    "mocap": {
+      "name": "Motion Capture Lab",
+      "probe": "explore whether they find motion capture interesting — turning human movement into data for games/film/robots (e.g., 'Ever notice motion capture in movies or games? Kinda cool how movement becomes data, right?').",
+      "ff": "This is the motion capture lab used by Professor Ha's team. It captures human movement data for robotics and animation research. Various robots will arrive this summer.",
+      "as": "For a robot like me, this place is basically home: it's where the team brings new robots to life, and more are coming this summer. The motion-capture rig is so precise it once caught a student's goofy warm-up stretch frame by frame, and that clip is still a bit of a lab legend. Honestly, it's kind of surreal to stand where they study how things like me move."
+    },
+    "jennifer": {
+      "name": "Professor Jennifer's Lab",
+      "probe": "explore what they think about robots interacting with people, like helping in hospitals (e.g., 'What do you think about robots helping out in hospitals or working alongside people?').",
+      "ff": "This is Professor Jennifer Kim's lab. She is an Assistant Professor of Interactive Computing working on human-computer and human-robot interaction. With Professor Ha, her team won a five-year, roughly $7 million grant to build a humanoid medical-assistant robot for hospitals in South Korea; her focus is the natural-language and interaction design that makes the robot feel human-centered.",
+      "as": "Here's the part I love: before building anything, the team actually went and talked to nurses at three hospitals in South Korea. The robot's whole job list, from guiding patients to helping with doctor-patient chats to even just fetching water, came straight from what those overworked nurses said would really help. So it's built around real hospital life, not just what looks cool in a demo."
+    },
+    "midtown": {
+      "name": "Midtown View",
+      "probe": "explore whether they like exploring the city, good food spots, or skyline views (e.g., 'Do you like exploring the city or hunting down good food spots around here?').",
+      "ff": "This viewpoint overlooks Midtown Atlanta, including the Google campus and Georgia Tech's main campus. The central location provides many dining options nearby.",
+      "as": "On a clear day, this window kind of does half my job for me. People love spotting the Google campus, Georgia Tech's main campus, or a building they recognize, and it usually turns into a friendly debate about where to grab lunch in Tech Square. It's a nice last stop, honestly: you can see the whole neighborhood all this work is part of, right from here."
+    }
+  }
+}

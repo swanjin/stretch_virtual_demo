@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+
+# Research data: participant sessions/episodes and large videos stay local
+data/*
+!data/tour_content.json
+
+# Analysis scripts (contain pilot participant identifiers; repo is public)
+ml/

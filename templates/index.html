@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Mimi — CODA Building Tour</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Navigation Robot Demo</div>
+    <div class="status">
+      {% if not start %}
+        <span class="pill">Rater: <b>{{ rater_id }}</b></span>
+        <a class="btn ghost" style="padding:8px 14px;text-decoration:none;"
+           href="?rater={{ rater_id }}{% if mode != 'deploy' %}&mode=deploy{% endif %}">
+          {{ 'Switch to Research Mode' if mode == 'deploy' else 'Switch to Deploy Mode' }}
+        </a>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="container">
+    {% if start %}
+      <section class="right">
+        <div class="panel-title">Start</div>
+        <form method="GET" action="{{ url_for('index') }}" class="options">
+          <div class="option-card">
+            <div class="option-text">
+              <input name="rater" type="text" placeholder="e.g., alice" required />
+            </div>
+            <button class="btn primary" type="submit">Start</button>
+          </div>
+        </form>
+      </section>
+    {% else %}
+      <section class="left">
+        <div class="panel-title">Tour</div>
+        <div id="videoContainer">
+          <div id="placeholder" class="video"
+               style="display:flex;align-items:center;justify-content:center;background:#f5f5f5;color:#666;font-size:28px;font-weight:600;">
+            🏢 CODA Building Tour
+          </div>
+          <video id="video" class="video" controls muted playsinline style="display:none;">
+            <source id="videoSource" src="" type="video/mp4" />
+          </video>
+        </div>
+        <div class="meta"><div id="progress"><b>Tour progress:</b> ready (0/7)</div></div>
+        <div style="margin-top:8px;">
+          <button id="skipBtn" class="btn ghost" type="button" style="padding:8px 16px;">⏭ Skip to next stop</button>
+        </div>
+        <div id="deployBadge"
+             style="display:none;align-items:center;gap:6px;padding:8px 12px;background:#f0faf0;border-radius:6px;margin-top:8px;font-size:13px;flex-wrap:wrap;"></div>
+      </section>
+
+      <section class="right">
+        <div class="panel-title">Chat</div>
+        <div id="chatLog" class="chat"></div>
+        <div class="chat-input" style="display:flex;gap:8px;align-items:center;">
+          <button id="micBtn" class="btn primary" type="button" style="padding:10px 20px;">🎤 Start Talking</button>
+          <input id="textInput" type="text" autocomplete="off" placeholder="Type a message and press Enter…"
+                 style="display:none;" />
+          <button id="sendBtn" class="btn primary" type="button" style="display:none;padding:10px 16px;">Send</button>
+        </div>
+
+        <div id="options" style="display:none;">
+          <div class="panel-title" style="margin-top:10px;">Which guide would you like to hear about this stop from?</div>
+          <div class="options">
+            <div class="option-card">
+              <div class="option-header"><span>A · Functional guide</span></div>
+              <div class="option-text">Gives a clear, factual explanation — just the key facts, to the point.</div>
+              <button class="btn primary" data-choice="A" type="button">Choose A</button>
+            </div>
+            <div class="option-card">
+              <div class="option-header"><span>B · Social guide</span></div>
+              <div class="option-text">Tells it like a story — warm and social, with a behind-the-scenes touch.</div>
+              <button class="btn primary" data-choice="B" type="button">Choose B</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="exitArea" style="display:none;margin-top:14px;text-align:center;">
+          <button id="exitBtn" class="btn primary" type="button"
+                  style="padding:12px 28px;font-size:15px;background:#d9534f;border-color:#d9534f;">🏁 End Tour</button>
+        </div>
+      </section>
+    {% endif %}
+  </main>
+
+  <script>window.APP = { mode: "{{ mode | default('research') }}", rater: "{{ rater_id | default('') }}" };</script>
+  <script src="{{ url_for('static', filename='realtime-voice.js') }}"></script>
+  <script src="{{ url_for('static', filename='text-chat.js') }}"></script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
