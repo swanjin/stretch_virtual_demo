@@ -11,7 +11,3 @@ data/*
 ml/*
 !ml/embed_predictor.py
 !ml/train_ours.py
-!ml/persona_predictor.py
-!ml/feature_extractor_agent.py
-!ml/bandit_trainer.py
-!ml/feature_aggregator.py

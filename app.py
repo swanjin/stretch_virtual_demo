@@ -3,10 +3,9 @@ Mimi — interactive virtual video tour (Georgia Tech CODA building), v3.
 
 Collects REAL human data (replacing the synthetic user-agent from the research
 pipeline). Visitors watch the robot tour videos and converse by voice; in
-research mode they pick A/B (FF/AS) — that choice is the label. Behavioral
-features (sentiment_valence, engagement, social_orientation) are extracted from
-the visitor's words and fed to the adaptive predictor (Bayesian-logistic bandit
-or NN).
+research mode they pick A/B (FF/AS) — that choice is the label, saved per session under
+data/sessions/. In deploy mode the persona is predicted by "ours": the visitor's turns so far
+-> text embedding -> logistic regression (ml/embed_predictor.py, trained by ml/train_ours.py).
 
 Security: the real OPENAI_API_KEY lives ONLY on the server. The browser gets a
 short-lived realtime token (/realtime_token) and uses server endpoints for
@@ -43,8 +42,6 @@ if _env_file.exists():
 DATA_DIR = APP_ROOT / "data"
 ML_DIR = APP_ROOT / "ml"
 VIDEO_DIR = DATA_DIR / "video_tour"
-# New collections save here (old web_episodes.json is kept untouched). Override with WEB_EPISODES_FILE.
-WEB_EPISODES_PATH = DATA_DIR / os.environ.get("WEB_EPISODES_FILE", "web_episodes_live.json")
 TOUR_CONTENT_PATH = DATA_DIR / "tour_content.json"
 
 for _v in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
@@ -61,9 +58,6 @@ REALTIME_VOICE = os.environ.get("REALTIME_VOICE", "marin")
 # conversation.item.input_audio_transcription.* events). whisper-1 does NOT
 # stream transcripts in a realtime conversation session.
 REALTIME_TRANSCRIBE_MODEL = os.environ.get("REALTIME_TRANSCRIBE_MODEL", "gpt-realtime-whisper")
-# Deploy predictor: "ours" (visitor-turn text embedding + logistic, ml/train_ours.py) is the default.
-# "bandit" | "nn" keep the old 3-feature (LLM-scored) pipeline available.
-DEFAULT_PRED_MODEL = os.environ.get("PRED_MODEL", "ours")
 
 TOUR = json.loads(TOUR_CONTENT_PATH.read_text(encoding="utf-8"))
 TOUR_SEQUENCE: List[str] = TOUR["sequence"]
@@ -341,20 +335,8 @@ def check_proceed():
 
 
 # ---------------------------------------------------------------------------
-# Adaptive persona (3-feature extractor + bandit/NN predictor, in ml/)
+# Deploy persona predictor ("ours", in ml/)
 # ---------------------------------------------------------------------------
-_predictor = None
-
-
-def get_predictor():
-    """Old 3-feature predictor (also keeps the per-session A/B history for /persona_session_summary)."""
-    global _predictor
-    if _predictor is None:
-        from persona_predictor import PersonaPredictor
-        _predictor = PersonaPredictor(WEB_EPISODES_PATH, model="bandit" if DEFAULT_PRED_MODEL == "ours" else DEFAULT_PRED_MODEL)
-    return _predictor
-
-
 _ours = None
 
 
@@ -367,36 +349,13 @@ def get_ours():
     return _ours
 
 
-@app.route("/analyze_features", methods=["POST"])
-def analyze_features():
-    transcript = (request.json or {}).get("transcript", [])
-    if not transcript:
-        return {"ok": False, "error": "transcript is required"}, 400
-    try:
-        from feature_extractor_agent import extract_features
-        users = [t for t in transcript if t.get("role") == "user"]  # USER turns only
-        return {"ok": True, "features": extract_features(users)}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}, 500
-
-
 @app.route("/predict_persona", methods=["POST"])
 def predict_persona():
     data = request.json or {}
-    model = data.get("model") or DEFAULT_PRED_MODEL  # "ours" (default) | "bandit" | "nn"
     try:
-        if model == "ours":
-            turns = data.get("transcript") or []
-            users = [t.get("text", "") for t in turns if t.get("role") == "user"]  # visitor turns only
-            return {"ok": True, **get_ours().predict(users)}
-        predictor = get_predictor()
-        if "features" in data:
-            result = predictor.predict(data["features"], model=model)
-        elif "transcript" in data:
-            result = predictor.extract_and_predict(data["transcript"], model=model)
-        else:
-            return {"ok": False, "error": "Provide 'features' or 'transcript'"}, 400
-        return {"ok": True, **result}
+        turns = data.get("transcript") or []
+        users = [t.get("text", "") for t in turns if t.get("role") == "user"]  # visitor turns only
+        return {"ok": True, **get_ours().predict(users)}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 500
 
@@ -406,7 +365,7 @@ def save_persona_datapoint():
     data = request.json or {}
     if str(data.get("mode", "research")).lower() != "research":
         return {"ok": False, "error": "Datapoints are only saved in research mode."}, 403
-    required = {"episode_id", "stop_id", "stop_name", "features", "label"}
+    required = {"episode_id", "stop_id", "stop_name", "label"}
     missing = required - set(data)
     if missing:
         return {"ok": False, "error": f"Missing fields: {missing}"}, 400
@@ -414,7 +373,9 @@ def save_persona_datapoint():
     created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     stop_entry = {"stop_id": data["stop_id"], "stop_name": data["stop_name"],
                   "modality": data.get("modality", "unknown"),
-                  "transcript": data.get("transcript", []), "features": data["features"],
+                  "transcript": data.get("transcript", []),
+                  # visitor turns BEFORE this stop's choice = exactly the model input for this label
+                  "visitor_turns": data.get("visitor_turns"),
                   "label": data["label"], "predicted_label": data.get("predicted_label"),
                   "created_at": created_at}
     try:
@@ -449,29 +410,14 @@ def save_persona_datapoint():
     except Exception as e:
         return {"ok": False, "error": f"persist failed: {e}"}, 500
 
-    predictor = get_predictor()
-    predictor.update_history(data["features"], data["label"])
     return {"ok": True, "created_at": created_at}
-
-
-@app.route("/persona_session_summary", methods=["GET"])
-def persona_session_summary():
-    return {"ok": True, "summary": get_predictor().session_preference_summary()}
-
-
-@app.route("/reset_persona_session", methods=["POST"])
-def reset_persona_session():
-    get_predictor().reset_session()
-    return {"ok": True}
 
 
 @app.route("/retrain", methods=["POST"])
 def retrain():
-    """Refit the deploy predictor. "ours": re-run ml/train_ours.py (sim + pilot data) and reload."""
+    """Re-run ml/train_ours.py (auto-discovers all training data) and reload the deploy predictor."""
     try:
-        if DEFAULT_PRED_MODEL == "ours":
-            return {"ok": True, **get_ours().retrain()}
-        return {"ok": True, **get_predictor().retrain()}
+        return {"ok": True, **get_ours().retrain()}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 500
 

@@ -1,23 +1,32 @@
 # -*- coding: utf-8 -*-
 """
-Train "ours" for Deploy mode and save it to ml/models/ours_v2cum.joblib.
+Train "ours" for Deploy mode and save it to ml/models/ours_v2cum.joblib (or $OURS_MODEL_PATH).
 
-ours (= eval_unified.py "ours | v2-cum"):
-  input   all VISITOR turns before stop t's choice, in time order: W_1, Q_1, ..., Q_{t-1}, W_t
-          (W = walking turns toward a stop, stop 1 includes the opening reply; Q = at-location turns after a
-          stop's choice). Robot turns are never used.
+ours:
+  input   all VISITOR turns before a stop's choice, in time order (robot turns never used)
   embed   text-embedding-3-small, 64 dims, unit norm
   model   StandardScaler -> LogisticRegression(class_weight="balanced")
   output  P(B = social); label B if >= 0.5
-Training data: D77 = persona-sim 42 + modality-pilot VOICE p1-p5 35 = 77 labels (all simulated visitors;
-the same 77 rows as eval_unified.py). Pilot p6-p9 are NOT used.
-Also prints persona-grouped LOOCV accuracy as a reference (sim and pilot share personas -> grouped by persona).
 
-Data (data/) and the trained model are kept OUT of git (participant data). Run on a machine that has data/:
-  python ml/train_ours.py          -> writes ml/models/ours_v2cum.joblib (or $OURS_MODEL_PATH)
+Training data is DISCOVERED automatically — nothing to edit when new data arrives:
+  1. base      D77 = persona-sim 42 + modality-pilot voice sessions p1-p5 35
+                    (data/persona_sim_episodes.json, data/modality_pilot/p[1-5]_<id>_voice.json)
+  2. sessions  research-mode sessions saved by the app: data/sessions/web_episodes_*.json
+               (one file per visitor; each stop has its label and the visitor turns before the choice)
+     INCLUDE rule: only sessions whose rater name (user_name) is a participant ID "P" + 3 digits
+               (P001, P002, ...) are used. Anything else — test runs, demos — is ignored automatically.
+     EXCLUDE list: participant sessions to leave out anyway (withdrawn consent, broken sessions) go in
+               data/sessions_exclude.txt, one ID / episode_id / shell pattern per line (# = comment).
+  Use --no-base to train on collected sessions only.
+
+Embeddings are cached per text in ml/emb_ours_cache.npz, so a retrain only embeds new text.
+Also reports leave-one-person-out accuracy (sim and pilot share personas -> they are grouped together).
+Data, cache and model stay OUT of git (participant data).
+
+Run:  python ml/train_ours.py [--no-base] [--dry-run]      (or POST /retrain on the running app)
 """
 from __future__ import annotations
-import hashlib, json, os, re, sys, time
+import argparse, fnmatch, json, os, re, sys, time
 from pathlib import Path
 import joblib
 import numpy as np
@@ -27,13 +36,14 @@ from sklearn.preprocessing import StandardScaler
 
 try: sys.stdout.reconfigure(encoding="utf-8")
 except Exception: pass
-ML = Path(__file__).resolve().parent; ROOT = ML.parent; PD = ROOT / "data" / "modality_pilot"
-# Trained model is NOT in git (derived from participant data). Default: ml/models/; override with OURS_MODEL_PATH.
+ML = Path(__file__).resolve().parent; ROOT = ML.parent; DATA = ROOT / "data"; PD = DATA / "modality_pilot"
+SESS_DIR = DATA / "sessions"; EXCLUDE_FILE = DATA / "sessions_exclude.txt"
 MODEL_PATH = Path(os.environ.get("OURS_MODEL_PATH") or ML / "models" / "ours_v2cum.joblib")
+CACHE_PATH = ML / "emb_ours_cache.npz"
 EMBED_MODEL, EMBED_DIM = "text-embedding-3-small", 64
 STOPS = ["chill", "staircase", "neha", "sehoon", "mocap", "jennifer", "midtown"]
-# Pilot sessions are found by file pattern (p1..p5 = D77) so no participant names live in this code.
-PILOT_RE = re.compile(r"^p[1-5]_[^_]+_voice\.json$")   # session files only (not *_post_voice.json surveys)
+PARTICIPANT_RE = re.compile(r"^P\d{3}$")   # participant IDs: P001, P002, ...
+PILOT_RE = re.compile(r"^p[1-5]_[^_]+_voice\.json$")   # base pilot sessions only (not *_post_voice.json surveys)
 
 
 def _load_env():
@@ -42,80 +52,113 @@ def _load_env():
             k, v = line.split("=", 1); os.environ[k.strip()] = v.strip().strip('"').strip("'")   # .env wins over a stale system key
 
 
-def build_rows():
-    """[(group, text, y)] with text = joined visitor turns W_1, Q_1, ..., Q_{t-1}, W_t."""
-    seqs = []
-    for ep in json.loads((ROOT / "data" / "persona_sim_episodes.json").read_text(encoding="utf-8")):
-        st = []
+# ------------------------------------------------------------------ data sources -> rows (source, group, text, y)
+def base_rows():
+    rows = []
+    for ep in json.loads((DATA / "persona_sim_episodes.json").read_text(encoding="utf-8")):
+        turns = []
         for s in ep["stops"]:
             intro = s["options"][s["label"]]; w, a, seen = [], [], False
             for m in s["transcript"]:
                 if m["role"] == "robot" and m["text"] == intro: seen = True; continue
                 if m["role"] == "user": (a if seen else w).append(m["text"])
-            st.append((w, a, int(s["label"] == "B")))
-        seqs.append((ep["user_name"], st))
+            turns += w
+            rows.append(("base-sim", ep["user_name"], " ".join(turns), int(s["label"] == "B")))
+            turns += a
     ut = lambda t: t.get("stt_text") or t["text"]
     for f in sorted(f for f in PD.iterdir() if PILOT_RE.match(f.name)):
-        k = f.name.split("_")[0]   # p1..p5 (ID only)
-        d = json.loads(f.read_text(encoding="utf-8")); st = []
+        d = json.loads(f.read_text(encoding="utf-8")); turns = []
         for pos, s in enumerate(STOPS):
-            w = [ut(t) for t in d["turns"] if t["role"] == "user" and
-                 (t["stop"] == s and t["phase"] == "walk" or (pos == 0 and t["phase"] == "opening"))]
-            a = [ut(t) for t in d["turns"] if t["role"] == "user" and t["stop"] == s and t["phase"] == "qa"]
-            st.append((w, a, int(d["labels"][s] == "B")))
-        seqs.append((d.get("persona") or k, st))
-    rows = []
-    for g, st in seqs:
-        turns = []
-        for t, (w, q, yy) in enumerate(st):
-            turns += w
-            rows.append((g, " ".join(turns).strip() or "(nothing yet)", yy))
-            turns += q
+            turns += [ut(t) for t in d["turns"] if t["role"] == "user" and
+                      (t["stop"] == s and t["phase"] == "walk" or (pos == 0 and t["phase"] == "opening"))]
+            rows.append(("base-pilot", d.get("persona") or f.name.split("_")[0], " ".join(turns), int(d["labels"][s] == "B")))
+            turns += [ut(t) for t in d["turns"] if t["role"] == "user" and t["stop"] == s and t["phase"] == "qa"]
     return rows
 
 
+def exclude_patterns():
+    if not EXCLUDE_FILE.exists(): return []
+    return [l.strip() for l in EXCLUDE_FILE.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
+
+
+def session_rows():
+    """Research-mode sessions saved by the app (data/sessions/web_episodes_*.json)."""
+    pats = exclude_patterns(); rows, used, skipped = [], [], []
+    for f in sorted(SESS_DIR.glob("web_episodes_*.json")) if SESS_DIR.exists() else []:
+        try: ep = json.loads(f.read_text(encoding="utf-8"))
+        except Exception: skipped.append((f.name, "unreadable")); continue
+        who, eid = str(ep.get("user_name") or "").strip(), str(ep.get("episode_id") or f.stem)
+        if not PARTICIPANT_RE.match(who):
+            skipped.append((f.name, f"not a participant ID ({who})")); continue
+        if any(fnmatch.fnmatch(who, p) or fnmatch.fnmatch(eid, p) for p in pats):
+            skipped.append((f.name, f"in sessions_exclude.txt ({who})")); continue
+        n = 0
+        for s in ep.get("stops", []):
+            if s.get("label") not in ("A", "B"): continue
+            vt = s.get("visitor_turns")   # saved by the app at the moment of the choice
+            if vt is None: vt = [t.get("text", "") for t in s.get("transcript", []) if t.get("role") == "user"]
+            text = " ".join(t.strip() for t in vt if t and t.strip())
+            if not text: continue
+            rows.append(("sessions", f"session:{who}", text, int(s["label"] == "B"))); n += 1
+        (used if n else skipped).append((f.name, f"{who}: {n} stops") if n else (f.name, "no labeled stops"))
+    return rows, used, skipped
+
+
+# ------------------------------------------------------------------ embeddings (incremental per-text cache)
 def embed_texts(client, texts):
-    uniq = sorted(set(texts)); key = hashlib.md5(("||".join(uniq) + EMBED_MODEL + str(EMBED_DIM)).encode("utf-8")).hexdigest()[:10]
-    cache = ML / f"emb_ours_small_{EMBED_DIM}_{key}.npz"
-    if cache.exists():
-        z = np.load(cache, allow_pickle=True); E = dict(zip(z["texts"], z["X"]))
-    else:
-        E = {}
-        for b in range(0, len(uniq), 128):
-            r = client.embeddings.create(model=EMBED_MODEL, input=uniq[b:b + 128], dimensions=EMBED_DIM)
-            for t, e in zip(uniq[b:b + 128], r.data): E[t] = np.array(e.embedding)
-        np.savez(cache, texts=np.array(uniq, dtype=object), X=np.array([E[t] for t in uniq]))
+    E = {}
+    if CACHE_PATH.exists():
+        z = np.load(CACHE_PATH, allow_pickle=True); E = dict(zip(z["texts"], z["X"]))
+    new = sorted(set(texts) - set(E))
+    for b in range(0, len(new), 128):
+        r = client.embeddings.create(model=EMBED_MODEL, input=new[b:b + 128], dimensions=EMBED_DIM)
+        for t, e in zip(new[b:b + 128], r.data): E[t] = np.array(e.embedding)
+    if new:
+        keys = sorted(E); np.savez(CACHE_PATH, texts=np.array(keys, dtype=object), X=np.array([E[k] for k in keys]))
     X = np.array([E[t] for t in texts])
-    return X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-12)
+    return X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-12), len(new)
 
 
 def new_model():
     return make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=5000))
 
 
-def train(verbose=True):
+def train(use_base=True, dry_run=False, verbose=True):
+    rows = base_rows() if use_base else []
+    srows, used, skipped = session_rows(); rows += srows
+    rows = [(src, g, t if t.strip() else "(nothing yet)", y) for src, g, t, y in rows]
+    counts = {s: sum(1 for r in rows if r[0] == s) for s in ("base-sim", "base-pilot", "sessions")}
+    summary = {"rows": len(rows), "by_source": counts, "sessions_used": used, "sessions_skipped": skipped}
+    if dry_run or len({r[3] for r in rows}) < 2:
+        if verbose: print(json.dumps(summary, indent=1, ensure_ascii=False))
+        if not dry_run: print("not enough data (need both A and B labels) - model not written")
+        return summary
     _load_env()
     from openai import OpenAI
-    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
-    rows = build_rows()
-    grp = np.array([g for g, _, _ in rows]); y = np.array([v for _, _, v in rows])
-    X = embed_texts(client, [t for _, t, _ in rows])
+    X, n_new = embed_texts(OpenAI(api_key=os.environ.get("OPENAI_API_KEY")), [r[2] for r in rows])
+    grp = np.array([r[1] for r in rows]); y = np.array([r[3] for r in rows])
     pred = np.zeros(len(y), int)
-    for g in dict.fromkeys(grp):   # persona-grouped LOOCV, for reference only
+    for g in dict.fromkeys(grp):   # leave-one-person-out, reference only
         te = grp == g
+        if len(set(y[~te])) < 2: pred[te] = y[~te][0]; continue
         pred[te] = new_model().fit(X[~te], y[~te]).predict(X[te])
-    loocv = float((pred == y).mean())
     model = new_model().fit(X, y)
     meta = {"name": "ours_v2cum", "embed_model": EMBED_MODEL, "embed_dim": EMBED_DIM,
-            "n_train": int(len(y)), "n_B": int(y.sum()), "n_personas": int(len(set(grp))),
-            "data": "D77: persona-sim 42 + modality-pilot voice p1-p5 35 (simulated visitors)",
-            "persona_loocv_acc": round(loocv, 4), "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            "n_train": int(len(y)), "n_B": int(y.sum()), "n_people": int(len(set(grp))),
+            "by_source": counts, "n_sessions_used": len(used), "newly_embedded_texts": n_new,
+            "loo_person_acc": round(float((pred == y).mean()), 4),
+            "trained_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "meta": meta}, MODEL_PATH)
+    joblib.dump({"model": model, "meta": meta, "sessions_used": used}, MODEL_PATH)
     if verbose:
-        print(json.dumps(meta, indent=1, ensure_ascii=False)); print("saved ->", MODEL_PATH)
+        print(json.dumps({**meta, "sessions_used": used, "sessions_skipped": skipped}, indent=1, ensure_ascii=False))
+        print("saved ->", MODEL_PATH)
     return meta
 
 
 if __name__ == "__main__":
-    train()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-base", action="store_true", help="train on collected sessions only (no sim/pilot D77)")
+    ap.add_argument("--dry-run", action="store_true", help="list the data that would be used; no embedding, no model")
+    a = ap.parse_args()
+    train(use_base=not a.no_base, dry_run=a.dry_run)

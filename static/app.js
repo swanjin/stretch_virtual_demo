@@ -5,8 +5,8 @@
  *            A/B (research: human picks FF/AS = the label;  deploy: model auto-picks)  →
  *            chosen line spoken in Mimi's realtime voice  →  Q&A (voice)  →  next stop.
  *
- * Behavioral features (3, user-words-only) are extracted CAUSALLY — from the
- * visitor's turns BEFORE this stop's choice (prior stops + this stop's walking).
+ * The model input is CAUSAL: only the visitor's turns BEFORE this stop's choice
+ * (prior stops + this stop's walking). Research mode saves them with the chosen label.
  */
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -688,24 +688,10 @@
     }
   }
 
-  // Causal feature window: the visitor's turns BEFORE this stop's choice
-  // (= all user turns so far: prior stops in full + this stop's walking).
-  async function extractCausalFeatures() {
-    const transcript = S.messages.filter((m) => m.role === "user").map((m) => ({ role: "user", text: m.text }));
-    if (!transcript.length) return null;
-    try {
-      const d = await fetch("/analyze_features", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript }),
-      }).then((r) => r.json());
-      return d.ok ? d.features : null;
-    } catch (e) { console.error("[features]", e); return null; }
-  }
-
-  // Generate BOTH persona utterances (+ causal features) for a stop. Runs in the
+  // Generate BOTH persona utterances for a stop. Runs in the
   // background while the visitor is choosing a persona, so revealing the chosen line
   // has near-zero latency.
-  async function generateChoice(name, recentUser, withFeats = true) {
+  async function generateChoice(name, recentUser) {
     let A = "", B = "", ok = false;
     try {
       const o = await fetch("/generate_options", {
@@ -714,9 +700,8 @@
       }).then((r) => r.json());
       if (o && o.ok) { A = o.options.functional; B = o.options.social; ok = true; }
     } catch (e) { console.error("[options]", e); }
-    const feats = withFeats ? await extractCausalFeatures() : null;   // Deploy ("ours") needs no LLM features
-    if (INPUT_MODE === "text") addTokens(2 * (estTokens(systemPrompt()) + _histTokens()) + _histTokens());   // ~2 A/B gens + features
-    return { A, B, feats, ok };
+    if (INPUT_MODE === "text") addTokens(2 * (estTokens(systemPrompt()) + _histTokens()));   // ~2 A/B gens
+    return { A, B, ok };
   }
 
   async function runAB(name) {
@@ -729,7 +714,7 @@
       // straight to the server-side embedding predictor, in parallel with generating the two lines.
       const userTurns = S.messages.filter((m) => m.role === "user").map((m) => ({ role: "user", text: m.text }));
       const [gen, predRes] = await Promise.all([
-        generateChoice(name, recentUser, false),
+        generateChoice(name, recentUser),
         fetch("/predict_persona", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ transcript: userTurns }),
@@ -740,7 +725,7 @@
       dbg("deploy predict -> " + JSON.stringify(pred));
       const label = pred.label || "B";
       S.latestLabel = label; S.personaChosen = true;
-      showDeployBadge(label, gen.feats, pred);
+      showDeployBadge(label, pred);
       await chooseAndSpeak(name, chosenLine(name, label, gen));
     } else {
       // Research: present the PERSONA CHOICE immediately (static cards — the utterance is
@@ -757,6 +742,7 @@
       if (!S._pending) return;
       const { name, gen } = S._pending; S._pending = null;
       const label = btn.dataset.choice;
+      const snapshot = S.messages.slice();   // conversation at the moment of the choice (saved with the label)
       els.options.style.display = "none";
       S.latestLabel = label; S.personaChosen = true;
       // The utterances were generated in the background while the visitor chose — usually
@@ -771,7 +757,7 @@
       // Persist in the BACKGROUND (file write + predictor update) so the chosen-line
       // bubble isn't delayed by it. It snapshots the transcript synchronously now —
       // before chooseAndSpeak adds the chosen line — so the saved record is unchanged.
-      savePersonaDatapoint(name, label, res.feats);
+      savePersonaDatapoint(name, label, snapshot);
       await chooseAndSpeak(name, chosenText);
     });
   });
@@ -811,30 +797,28 @@
 
 
   // ---------------------------------------------------------------- ML datapoint (research)
-  async function savePersonaDatapoint(name, label, feats) {
-    if (!feats) return;
-    const transcript = S.messages.map((m) => ({ role: m.role === "assistant" ? "robot" : "user", text: m.text }));
+  // snapshot = the conversation at the moment of the choice (taken before the chosen line is added).
+  async function savePersonaDatapoint(name, label, snapshot) {
+    const transcript = snapshot.map((m) => ({ role: m.role === "assistant" ? "robot" : "user", text: m.text }));
+    const visitor_turns = snapshot.filter((m) => m.role === "user").map((m) => m.text);   // = model input
     try {
       await fetch("/save_persona_datapoint", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "research", episode_id: SESSION_ID, stop_id: S.stopIndex, stop_name: name,
-          transcript, features: feats, label, user_name: window.APP.rater, modality: INPUT_MODE,
+          transcript, visitor_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
         }),
       });
     } catch (e) { console.error("[save]", e); }
   }
 
   // ---------------------------------------------------------------- deploy badge
-  function showDeployBadge(label, feats, pred) {
+  function showDeployBadge(label, pred) {
     if (!els.deployBadge) return;
-    const fs = feats ? Object.entries(feats).map(([k, v]) => `${k.slice(0, 4)}:${Number(v).toFixed(2)}`).join("  ") : "";
     const note = pred && pred.cold_start ? "cold start (" + (pred.reason || "no model") + ")"
-      : pred.model === "ours" ? `ours · P(B) ${Number(pred.prob_B).toFixed(2)} · n=${pred.n_train}`
-      : `${pred.model || ""} · conf ${Number(pred.confidence || 0).toFixed(2)}`;
+      : `ours · P(B) ${Number(pred.prob_B).toFixed(2)} · n=${pred.n_train}`;
     els.deployBadge.innerHTML =
       `<span class="pill" style="background:#4CAF50;color:#fff;">Auto: <b>${label}</b></span>` +
-      `<span style="color:#666;margin-left:8px;">${fs}</span>` +
       `<span style="color:#444;margin-left:8px;">${note}</span>`;
     els.deployBadge.style.display = "flex";
   }
