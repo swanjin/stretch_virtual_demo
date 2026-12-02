@@ -61,7 +61,9 @@ REALTIME_VOICE = os.environ.get("REALTIME_VOICE", "marin")
 # conversation.item.input_audio_transcription.* events). whisper-1 does NOT
 # stream transcripts in a realtime conversation session.
 REALTIME_TRANSCRIBE_MODEL = os.environ.get("REALTIME_TRANSCRIBE_MODEL", "gpt-realtime-whisper")
-DEFAULT_PRED_MODEL = os.environ.get("PRED_MODEL", "bandit")  # "bandit" | "nn"
+# Deploy predictor: "ours" (visitor-turn text embedding + logistic, ml/train_ours.py) is the default.
+# "bandit" | "nn" keep the old 3-feature (LLM-scored) pipeline available.
+DEFAULT_PRED_MODEL = os.environ.get("PRED_MODEL", "ours")
 
 TOUR = json.loads(TOUR_CONTENT_PATH.read_text(encoding="utf-8"))
 TOUR_SEQUENCE: List[str] = TOUR["sequence"]
@@ -345,11 +347,24 @@ _predictor = None
 
 
 def get_predictor():
+    """Old 3-feature predictor (also keeps the per-session A/B history for /persona_session_summary)."""
     global _predictor
     if _predictor is None:
         from persona_predictor import PersonaPredictor
-        _predictor = PersonaPredictor(WEB_EPISODES_PATH, model=DEFAULT_PRED_MODEL)
+        _predictor = PersonaPredictor(WEB_EPISODES_PATH, model="bandit" if DEFAULT_PRED_MODEL == "ours" else DEFAULT_PRED_MODEL)
     return _predictor
+
+
+_ours = None
+
+
+def get_ours():
+    """Deploy predictor "ours": joined visitor turns -> text-embedding-3-small 64-d -> logistic (ml/embed_predictor.py)."""
+    global _ours
+    if _ours is None:
+        from embed_predictor import EmbedPredictor
+        _ours = EmbedPredictor(openai_client)
+    return _ours
 
 
 @app.route("/analyze_features", methods=["POST"])
@@ -368,8 +383,12 @@ def analyze_features():
 @app.route("/predict_persona", methods=["POST"])
 def predict_persona():
     data = request.json or {}
-    model = data.get("model")  # optional override: "bandit" | "nn"
+    model = data.get("model") or DEFAULT_PRED_MODEL  # "ours" (default) | "bandit" | "nn"
     try:
+        if model == "ours":
+            turns = data.get("transcript") or []
+            users = [t.get("text", "") for t in turns if t.get("role") == "user"]  # visitor turns only
+            return {"ok": True, **get_ours().predict(users)}
         predictor = get_predictor()
         if "features" in data:
             result = predictor.predict(data["features"], model=model)
@@ -448,8 +467,10 @@ def reset_persona_session():
 
 @app.route("/retrain", methods=["POST"])
 def retrain():
-    """Refit the predictor on all human data collected so far (web_episodes.json)."""
+    """Refit the deploy predictor. "ours": re-run ml/train_ours.py (sim + pilot data) and reload."""
     try:
+        if DEFAULT_PRED_MODEL == "ours":
+            return {"ok": True, **get_ours().retrain()}
         return {"ok": True, **get_predictor().retrain()}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 500

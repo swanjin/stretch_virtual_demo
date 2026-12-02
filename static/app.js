@@ -705,7 +705,7 @@
   // Generate BOTH persona utterances (+ causal features) for a stop. Runs in the
   // background while the visitor is choosing a persona, so revealing the chosen line
   // has near-zero latency.
-  async function generateChoice(name, recentUser) {
+  async function generateChoice(name, recentUser, withFeats = true) {
     let A = "", B = "", ok = false;
     try {
       const o = await fetch("/generate_options", {
@@ -714,7 +714,7 @@
       }).then((r) => r.json());
       if (o && o.ok) { A = o.options.functional; B = o.options.social; ok = true; }
     } catch (e) { console.error("[options]", e); }
-    const feats = await extractCausalFeatures();
+    const feats = withFeats ? await extractCausalFeatures() : null;   // Deploy ("ours") needs no LLM features
     if (INPUT_MODE === "text") addTokens(2 * (estTokens(systemPrompt()) + _histTokens()) + _histTokens());   // ~2 A/B gens + features
     return { A, B, feats, ok };
   }
@@ -725,17 +725,19 @@
     const recentUser = [...S.messages].reverse().find((m) => m.role === "user")?.text || "";
 
     if (DEPLOY) {
-      const gen = await generateChoice(name, recentUser);
+      // "ours": the visitor's turns so far (same causal window: everything before this choice) go
+      // straight to the server-side embedding predictor, in parallel with generating the two lines.
+      const userTurns = S.messages.filter((m) => m.role === "user").map((m) => ({ role: "user", text: m.text }));
+      const [gen, predRes] = await Promise.all([
+        generateChoice(name, recentUser, false),
+        fetch("/predict_persona", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ transcript: userTurns }),
+        }).then((r) => r.json()).catch((e) => { console.error("[predict]", e); return null; }),
+      ]);
       if (!gen.ok) console.warn("[options] generation failed - using the stop's own content");
-      let pred = { label: "B" };
-      if (gen.feats) {
-        try {
-          pred = await fetch("/predict_persona", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ features: gen.feats }),
-          }).then((r) => r.json());
-        } catch (e) { console.error("[predict]", e); }
-      }
+      const pred = predRes && predRes.ok ? predRes : { label: "B", cold_start: true };
+      dbg("deploy predict -> " + JSON.stringify(pred));
       const label = pred.label || "B";
       S.latestLabel = label; S.personaChosen = true;
       showDeployBadge(label, gen.feats, pred);
@@ -827,7 +829,9 @@
   function showDeployBadge(label, feats, pred) {
     if (!els.deployBadge) return;
     const fs = feats ? Object.entries(feats).map(([k, v]) => `${k.slice(0, 4)}:${Number(v).toFixed(2)}`).join("  ") : "";
-    const note = pred && pred.cold_start ? "cold start — collecting data" : `${pred.model || ""} · conf ${Number(pred.confidence || 0).toFixed(2)}`;
+    const note = pred && pred.cold_start ? "cold start (" + (pred.reason || "no model") + ")"
+      : pred.model === "ours" ? `ours · P(B) ${Number(pred.prob_B).toFixed(2)} · n=${pred.n_train}`
+      : `${pred.model || ""} · conf ${Number(pred.confidence || 0).toFixed(2)}`;
     els.deployBadge.innerHTML =
       `<span class="pill" style="background:#4CAF50;color:#fff;">Auto: <b>${label}</b></span>` +
       `<span style="color:#666;margin-left:8px;">${fs}</span>` +

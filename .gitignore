@@ -6,5 +6,12 @@ __pycache__/
 data/*
 !data/tour_content.json
 
-# Analysis scripts (contain pilot participant identifiers; repo is public)
-ml/
+# ml/: analysis scripts, embedding caches (contain participant utterances) and trained models stay local.
+# Only the code the app needs for Deploy prediction is tracked (no participant names or data in these files).
+ml/*
+!ml/embed_predictor.py
+!ml/train_ours.py
+!ml/persona_predictor.py
+!ml/feature_extractor_agent.py
+!ml/bandit_trainer.py
+!ml/feature_aggregator.py
