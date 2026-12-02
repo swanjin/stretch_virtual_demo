@@ -19,13 +19,18 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v12-limits";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v13-ptt";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   const DEBUG = new URLSearchParams(location.search).has("debug");
   // Input modality: only the DRIVER changes; the entire flow below is identical, so
   // a clean text-mode run double-checks the voice flow. (?input=text = cheap testing.)
   const INPUT_MODE = new URLSearchParams(location.search).get("input") === "text" ? "text" : "voice";
+  // Turn-taking: push-to-talk (tap to talk / tap to send) on phones, server VAD on desktop.
+  // Override with ?ptt=1 or ?ptt=0.
+  const IS_M = document.body.classList.contains("m");   // phone layout (see index.html)
+  const _pttQ = new URLSearchParams(location.search).get("ptt");
+  const PTT = INPUT_MODE === "voice" && (_pttQ === "1" ? true : _pttQ === "0" ? false : IS_M);
   const VIDEO_RATE = 2.0;  // fast walking videos play at 2x speed
   const SLOW_STOPS = new Set(["chill"]);  // only the first walk (to chill) plays at 1x; all others 2x
   const rateFor = (name) => (SLOW_STOPS.has(name) ? 1.0 : VIDEO_RATE);
@@ -143,7 +148,7 @@
     if (_ended) return;
     _ended = true; S.tourOver = true;
     if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }
-    try { stopVoice(); } catch (_) {}
+    try { stopVoice(); hideDock(); } catch (_) {}
     push("assistant", message);
     if (els.mic) els.mic.style.display = "none";
     if (els.textInput) els.textInput.disabled = true;
@@ -281,11 +286,121 @@
     "a concise query, and answer from the result in 1-2 short sentences. Never use web_search for small " +
     "talk or opinions.";
 
+  // ---------------------------------------------------------------- talk dock (PTT)
+  // Voice-assistant style control: one round mic button + a status line.
+  // States: off | connecting | greeting | idle | listening | thinking | speaking | locked
+  // "greeting": Mimi speaks FIRST. The button stays locked until her welcome has finished
+  // (no talking first, no interrupting the welcome); then a one-time "Your turn" cue.
+  const MIC_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>';
+  const STOP_SVG = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" fill="currentColor"/></svg>';
+  const DOCK_LABEL = {
+    off: "Tap to start voice", connecting: "Connecting…", idle: "Tap to talk",
+    listening: "Listening… tap to send", thinking: "Thinking…",
+    speaking: "Mimi is speaking · tap to interrupt", locked: "Mimi is speaking…",
+    greeting: "Mimi is saying hello…",
+  };
+  const dock = { el: null, btn: null, label: null, state: "off", speaking: false, thinkTimer: null, raf: 0, an: null,
+                 greeting: false, greetHeard: false, greetTimers: [], yourTurn: false };
+  if (PTT) {
+    document.body.classList.add("ptt");
+    const d = document.createElement("div");
+    d.id = "voiceDock";
+    d.innerHTML =
+      '<div class="vd-label" id="vdLabel"></div>' +
+      '<button type="button" class="vd-btn" id="vdBtn" aria-label="Talk">' +
+      '<span class="vd-ring"></span><span class="vd-icon"></span>' +
+      '<span class="vd-bars"><i></i><i></i><i></i><i></i></span></button>';
+    document.body.appendChild(d);
+    dock.el = d; dock.btn = d.querySelector("#vdBtn"); dock.label = d.querySelector("#vdLabel");
+    dock.btn.addEventListener("click", onDockTap);
+    setDock("off");
+  }
+  function setDock(state) {
+    if (!dock.el) return;
+    dock.state = state;
+    dock.el.dataset.state = state;
+    const turnCue = state === "idle" && dock.yourTurn;
+    dock.el.classList.toggle("your-turn", turnCue);
+    dock.label.textContent = turnCue ? "Your turn — tap to talk" : (DOCK_LABEL[state] || "");
+    dock.el.querySelector(".vd-icon").innerHTML = state === "listening" ? STOP_SVG : MIC_SVG;
+    dock.btn.disabled = state === "connecting" || state === "locked" || state === "greeting";
+    if (state !== "thinking" && dock.thinkTimer) { clearTimeout(dock.thinkTimer); dock.thinkTimer = null; }
+    if (state === "listening") startLevel(); else stopLevel();
+  }
+  // Resting state when nothing else is going on.
+  function settleDock() {
+    if (!dock.el || dock.state === "off" || dock.state === "connecting" || dock.state === "listening") return;
+    if (dock.greeting) return setDock("greeting");   // welcome still playing (or about to start)
+    if (S.voice && S.voice.micAllowed === false) return setDock("locked");   // A/B line playing: no barge-in
+    if (dock.speaking) return setDock("speaking");
+    if (dock.state === "thinking") return;   // wait for the reply (or the timeout)
+    setDock("idle");
+  }
+  // Lock the button for Mimi's welcome. Unlocks when her greeting audio has played and stopped.
+  // Safety: if no greeting audio starts within 8 s (e.g. audio blocked), unlock anyway; and never
+  // keep it locked longer than 40 s in total.
+  function beginGreetingLock() {
+    if (!dock.el) return;
+    dock.greeting = true; dock.greetHeard = false; dock.yourTurn = false;
+    dock.greetTimers.forEach(clearTimeout);
+    dock.greetTimers = [
+      setTimeout(() => { if (dock.greeting && !dock.greetHeard) endGreetingLock("no greeting audio within 8s"); }, 8000),
+      setTimeout(() => { if (dock.greeting) endGreetingLock("40s cap"); }, 40000),
+    ];
+    dbg("dock: greeting lock ON");
+  }
+  function endGreetingLock(why) {
+    if (!dock.greeting) return;
+    dock.greeting = false; dock.greetTimers.forEach(clearTimeout); dock.greetTimers = [];
+    dock.yourTurn = true;   // one-time cue until the visitor's first tap
+    dbg("dock: greeting lock OFF (" + why + ")");
+    settleDock();
+  }
+  function onDockTap() {
+    dbg("dock tap (state=" + dock.state + ")");
+    if (dock.greeting) return;   // button is disabled anyway; belt and braces
+    if (!S.voiceOn || !S.voice) { startVoice(S.messages.length === 0); return; }
+    if (dock.state === "listening") {
+      const sent = S.voice.stopTalking();
+      if (sent) {
+        setDock("thinking");
+        dock.thinkTimer = setTimeout(() => { if (dock.state === "thinking") { dock.state = "idle"; settleDock(); } }, 12000);
+      } else setDock("idle");
+      return;
+    }
+    if (S.voice.startTalking()) { dock.speaking = false; dock.yourTurn = false; setDock("listening"); }
+  }
+  // Live mic level -> CSS var --lvl (0..1) so the ring breathes with the voice.
+  function startLevel() {
+    try {
+      const ms = S.voice && S.voice.micStream; if (!ms) return;
+      if (!dock.an) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        const an = ctx.createAnalyser(); an.fftSize = 512;
+        ctx.createMediaStreamSource(ms).connect(an);
+        dock.an = { ctx, an, buf: new Uint8Array(an.fftSize) };
+      }
+      if (dock.an.ctx.state === "suspended") dock.an.ctx.resume();
+      const loop = () => {
+        const { an, buf } = dock.an; an.getByteTimeDomainData(buf);
+        let sum = 0; for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+        const lvl = Math.min(1, Math.sqrt(sum / buf.length) * 6);
+        dock.btn.style.setProperty("--lvl", lvl.toFixed(3));
+        dock.raf = requestAnimationFrame(loop);
+      };
+      cancelAnimationFrame(dock.raf); loop();
+    } catch (e) { dbg("level meter unavailable: " + e); }
+  }
+  function stopLevel() { cancelAnimationFrame(dock.raf); dock.raf = 0; if (dock.btn) dock.btn.style.setProperty("--lvl", "0"); }
+  function hideDock() { if (dock.el) { stopLevel(); dock.el.style.display = "none"; } }
+
   // ---------------------------------------------------------------- voice
   async function startVoice(greet) {
     if (S.voice) { dbg("startVoice IGNORED — a voice session already exists"); return; }  // no duplicate sessions
     const voiceUI = INPUT_MODE !== "text";
     if (voiceUI) { els.mic.disabled = true; els.mic.textContent = "🎤 Connecting…"; }
+    setDock("connecting");
     try {
       // Same options for both drivers; each uses what it needs. ALL prompt text is built HERE in app.js
       // (systemPrompt + phase contexts + GREETING + SEARCH_HINT) — the drivers hold NO conversational
@@ -293,7 +408,16 @@
       // and how Mimi's reply is PRODUCED (Chat Completions vs Realtime audio) differ.
       const opts = { onUserText, onAssistantText, debug: DEBUG, getMessages: () => S.messages,
                      getPhase: () => S.phase, onPending: setThinking, inputEl: els.textInput,
-                     searchHint: SEARCH_HINT, onError: (e) => console.error("[voice]", e) };
+                     searchHint: SEARCH_HINT, onError: (e) => console.error("[voice]", e),
+                     pushToTalk: PTT,
+                     onSpeaking: (on) => {
+                       dock.speaking = on;
+                       if (dock.greeting) { if (on) dock.greetHeard = true; else if (dock.greetHeard) { endGreetingLock("welcome finished"); return; } }
+                       if (on && dock.state === "thinking") dock.state = "idle";
+                       settleDock();
+                     },
+                     onMicAllowed: () => settleDock(),
+                     onUserTranscribed: () => { if (dock.state === "thinking" && S.voice && S.voice._autoRespond === false) { dock.state = "idle"; settleDock(); } } };
       S.voice = voiceUI ? new RealtimeVoice(opts) : new TextChat(opts);
       // Resume the right context even on a reconnect: if the tour hasn't started yet (pretour),
       // keep the PRE-TOUR context so an "agree to start" reply still names the first stop + intro.
@@ -304,11 +428,14 @@
       S.voiceOn = true;
       startSessionTimer();   // session time cap starts when the session actually begins (both modes)
       if (voiceUI) els.mic.textContent = "🎤 Stop Voice";
+      if (PTT && greet) beginGreetingLock();   // Mimi speaks first: lock until her welcome ends
+      setDock("idle"); settleDock();
     } catch (e) {
       console.error("[voice] connect failed", e);
       bubble("assistant", "⚠️ Couldn't start (" + ((e && e.message) || e) +
         (voiceUI ? "). Please allow microphone access, then click 🎤 Start Talking." : ")."));
       if (voiceUI) els.mic.textContent = "🎤 Start Talking";
+      setDock("off");
     } finally {
       if (voiceUI) els.mic.disabled = false;
     }
@@ -317,6 +444,7 @@
     dbg("stopVoice");
     if (S.voice) { S.voice.disconnect(); S.voice = null; }
     S.voiceOn = false; els.mic.textContent = "🎤 Start Talking";
+    dock.speaking = false; setDock("off");
   }
   els.mic.addEventListener("click", () => { dbg("mic click (voiceOn=" + S.voiceOn + ")"); return S.voiceOn ? stopVoice() : startVoice(S.messages.length === 0); });
 
@@ -326,7 +454,7 @@
     if (S.tourOver) return;
     S.tourOver = true;
     _ended = true; if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }   // stop the session-limit timer
-    stopVoice();
+    stopVoice(); hideDock();
     push("assistant", "That's the end of our tour — thanks so much for coming along, it was great showing you around CODA! 👋");
     if (els.mic) els.mic.style.display = "none";
     if (els.textInput) els.textInput.disabled = true;
@@ -439,6 +567,14 @@
     } catch (e) { console.error("[proceed]", e); }
   }
 
+  // Phones (video-only view): the native play bar is hidden by default — at each walk start
+  // and on arrival — and appears only when the visitor taps the video.
+  const IS_PHONE = IS_M;
+  if (IS_PHONE) {
+    els.video.controls = false;
+    els.video.addEventListener("click", () => { if (!els.video.controls) els.video.controls = true; });
+  }
+
   // ---------------------------------------------------------------- tour flow
   function playStop(name) {
     dbg("playStop: " + name);
@@ -448,11 +584,12 @@
     els.video.style.display = "block"; els.video.load();
     const rate = rateFor(name);  // chill/staircase = 1x, the rest = 2x
     els.video.defaultPlaybackRate = rate;
-    els.video.addEventListener("canplay", function once() {
-      els.video.removeEventListener("canplay", once);
-      els.video.playbackRate = rate;
-      els.video.play().catch(() => { els.video.controls = true; });
-    }, { once: true });
+    // Call play() right away instead of waiting for "canplay": iOS Safari does not buffer
+    // after load() until play() is called, so "canplay" never fired there and the walk
+    // (and its "ended" -> arrival) never started on phones. The "play" listener below sets the rate.
+    els.video.playbackRate = rate;
+    if (IS_PHONE) els.video.controls = false;   // new walk: no play bar until the visitor taps
+    startWalkVideo();
     setProgress(`walking to ${S.stops[name].name} (${S.stopIndex + 1}/${S.seq.length})`);
     // steer the model into WALKING mode (resets any prior arrival/Q&A context); the robot
     // names the destination once at the start of the walk, then small-talks.
@@ -460,11 +597,33 @@
     S.voice && S.voice.setInstructions(phaseInstructions(walkingCtx()));
   }
 
+  // Start (or resume) the walk video. If the browser refuses autoplay (e.g. iOS Low Power
+  // Mode), show the native controls and ask the visitor to tap play so the tour can continue.
+  function startWalkVideo() {
+    els.video.muted = true;
+    const p = els.video.play();
+    if (p && p.catch) p.catch((e) => {
+      dbg("video.play() rejected: " + (e && e.name));
+      els.video.controls = true;
+      setProgress(`▶ Tap play on the video to start walking to ${S.stops[S.currentStop].name}`);
+    });
+  }
+  // Phones pause media when the tab goes to the background; resume the walk on return.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && S.videoPlaying && els.video.paused && !els.video.ended) {
+      dbg("page visible again during walk -> resume video"); startWalkVideo();
+    }
+  });
+
   // Per-stop playback rate (chill/staircase 1x, others 2x); enforce on each play
   // (covers programmatic play + manual native-control play, and survives source reloads).
-  els.video.addEventListener("play", () => { els.video.playbackRate = rateFor(S.currentStop); });
+  els.video.addEventListener("play", () => {
+    els.video.playbackRate = rateFor(S.currentStop);
+    if (S.videoPlaying && S.currentStop) setProgress(`walking to ${S.stops[S.currentStop].name} (${S.stopIndex + 1}/${S.seq.length})`);
+  });
 
   els.video.addEventListener("ended", () => {
+    if (IS_PHONE) els.video.controls = false;   // arrival: freeze on the last frame, no play bar
     if (!S.currentStop) return;
     const name = S.currentStop;
     S.videoPlaying = false; S.stopIndex += 1; S.phase = "arrival";
@@ -482,7 +641,9 @@
     dbg("arrival: video ended, awaiting visitor reaction before A/B");
     // Last stop reached (no next stop): offer an End Tour button so the visitor can finish
     // after they're done asking about this final spot.
-    if (S.stopIndex >= S.seq.length && els.exitArea) { els.exitArea.style.display = "block"; dbg("last stop: exit button shown"); }
+    if (S.stopIndex >= S.seq.length && els.exitArea) {
+      els.exitArea.style.display = "block"; dbg("last stop: exit button shown");
+    }
   });
 
   // Manual control: jump to the NEXT stop's walking video and have Mimi speak the transition
@@ -678,6 +839,7 @@
   (async function init() {
     {  // debug copy button — always available so the tester can share the session log
       const btn = document.createElement("button");
+      btn.id = "debugBtn";
       btn.textContent = "📋 Copy debug log";
       btn.style.cssText = "position:fixed;bottom:12px;right:12px;z-index:9999;padding:10px 14px;background:#333;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);";
       btn.onclick = async () => {
@@ -687,7 +849,9 @@
         btn.textContent = "✅ Copied! paste to chat";
         setTimeout(() => (btn.textContent = "📋 Copy debug log"), 2000);
       };
-      document.body.appendChild(btn);
+      // phones (video-only view): put it in the top-right corner of the video instead of over the input
+      const left = document.querySelector(".left");
+      if (left && IS_M) left.appendChild(btn); else document.body.appendChild(btn);
     }
     if (DEPLOY) {
       const st = document.querySelector(".status");
@@ -725,7 +889,189 @@
       els.video.style.display = "block"; els.video.load();
       setProgress(`ready — first stop: ${S.stops[S.seq[0]].name} (0/${S.seq.length})`);
     }
-    // auto-start the voice (Mimi greets and offers the tour)
-    startVoice(true);
+    // Desktop: auto-start the voice (Mimi greets and offers the tour).
+    // Phones: first pass the start gate (mic allowed + landscape), then start on that tap.
+    if (IS_M) runStartGate(); else startVoice(true);
   })();
+
+  // ---------------------------------------------------------------- phone gates
+  // Start gate: like a pre-flight check — microphone permission AND landscape orientation
+  // must both be OK before "Start tour" unlocks. After the start, turning the phone back
+  // to portrait covers the screen (and pauses the walk video) until it is landscape again.
+  function isLandscape() { return window.matchMedia("(orientation: landscape)").matches; }
+
+  // ---------------------------------------------------------------- practice (local, nothing sent)
+  // Same button look and the same two taps as the tour. Success = the mic picked up speech
+  // for a moment between the taps. The recording can be played back to check the mic.
+  const PR = { stream: null, ctx: null, an: null, buf: null, raf: 0, rec: null, chunks: [], url: null,
+               on: false, t0: 0, last: 0, voicedMs: 0, timer: 0 };
+  function stopPractice() {
+    cancelAnimationFrame(PR.raf); clearTimeout(PR.timer);
+    try { PR.rec && PR.rec.state !== "inactive" && PR.rec.stop(); } catch (_) {}
+    try { PR.stream && PR.stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    try { PR.ctx && PR.ctx.close(); } catch (_) {}
+    PR.stream = PR.ctx = PR.an = null; PR.on = false;
+  }
+  function setupPractice(onSuccess) {
+    const btn = $("prBtn"), label = $("prLabel"), result = $("prResult"), play = $("prPlay"), stage = btn.closest(".pr-stage");
+    const steps = [$("prS1"), $("prS2"), $("prS3")];
+    const mark = (n) => steps.forEach((li, i) => { li.classList.toggle("pr-done", i < n); li.classList.toggle("pr-now", i === n); });
+    const view = (state, text) => { stage.dataset.state = state; label.textContent = text;
+      $("prIcon").innerHTML = state === "listening" ? STOP_SVG : MIC_SVG; };
+    view("idle", "Tap to talk"); mark(0);
+
+    async function start() {
+      result.textContent = ""; result.className = "pr-result"; play.style.display = "none";
+      try {
+        PR.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      } catch (e) { result.textContent = "Microphone is blocked. Allow it in your browser settings."; result.className = "pr-result bad"; return; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      PR.ctx = new AC(); PR.an = PR.ctx.createAnalyser(); PR.an.fftSize = 512;
+      PR.ctx.createMediaStreamSource(PR.stream).connect(PR.an); PR.buf = new Uint8Array(PR.an.fftSize);
+      PR.chunks = [];
+      try {
+        PR.rec = new MediaRecorder(PR.stream);
+        PR.rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) PR.chunks.push(ev.data); };
+        PR.rec.onstop = () => {
+          if (!PR.chunks.length) return;
+          if (PR.url) URL.revokeObjectURL(PR.url);
+          PR.url = URL.createObjectURL(new Blob(PR.chunks, { type: PR.rec.mimeType || "audio/webm" }));
+          play.style.display = "";
+        };
+        PR.rec.start();
+      } catch (_) { PR.rec = null; }   // playback is optional
+      PR.on = true; PR.t0 = PR.last = performance.now(); PR.voicedMs = 0;
+      view("listening", "Listening… tap to send"); mark(1);
+      const loop = () => {
+        PR.an.getByteTimeDomainData(PR.buf);
+        let sum = 0; for (let i = 0; i < PR.buf.length; i++) { const v = (PR.buf[i] - 128) / 128; sum += v * v; }
+        const lvl = Math.min(1, Math.sqrt(sum / PR.buf.length) * 6);
+        const now = performance.now();
+        if (lvl > 0.12) PR.voicedMs += now - PR.last;
+        PR.last = now;
+        btn.style.setProperty("--lvl", lvl.toFixed(3));
+        if (PR.voicedMs > 300) mark(2);
+        PR.raf = requestAnimationFrame(loop);
+      };
+      loop();
+      PR.timer = setTimeout(() => { if (PR.on) finish(true); }, 15000);   // forgot the second tap
+    }
+    function finish(timedOut) {
+      const held = performance.now() - PR.t0, voiced = PR.voicedMs;
+      stopPractice(); btn.style.setProperty("--lvl", "0");
+      dbg("practice: held " + Math.round(held) + "ms, voiced " + Math.round(voiced) + "ms" + (timedOut ? " (timeout)" : ""));
+      if (held < 600) {
+        view("idle", "Tap to talk"); mark(0);
+        result.textContent = "That was very quick. Tap once, speak, then tap again."; result.className = "pr-result bad";
+      } else if (voiced < 400) {
+        view("idle", "Tap to try again"); mark(0);
+        result.textContent = "We couldn't hear you. Speak a little louder and closer to the mic."; result.className = "pr-result bad";
+      } else {
+        view("done", "Nice! Tap to practice again"); mark(3);
+        result.textContent = timedOut
+          ? "We heard you. Next time, tap the button again when you finish speaking."
+          : "✓ We heard you. That's exactly how to talk with Mimi.";
+        result.className = "pr-result ok";
+        onSuccess();
+      }
+    }
+    btn.addEventListener("click", () => { if (PR.on) finish(false); else start(); });
+    play.addEventListener("click", () => { if (PR.url) new Audio(PR.url).play().catch(() => {}); });
+  }
+  function runStartGate() {
+    const g = $("startGate"), rot = $("rotateGate");
+    if (!g) { startVoice(true); return; }
+    const needMic = INPUT_MODE === "voice";
+    // Practice step (voice mode): learn tap-to-talk / tap-to-send before the tour. ?practice=0 skips it.
+    const needPractice = needMic && new URLSearchParams(location.search).get("practice") !== "0";
+    let micOK = !needMic, started = false, pausedByRotate = false, practiceOK = false;
+    if (!needMic) $("gateMic").style.display = "none";
+    if (!needPractice) $("gateStep1").style.display = "none";
+    $("gateGo").textContent = needPractice ? "Next: practice →" : "Start tour";
+
+    const render = () => {
+      const land = isLandscape();
+      $("gateRot").classList.toggle("ok", land);
+      $("gateRotSt").textContent = land ? "✓ Ready" : "Rotate";
+      $("gateRotTxt").textContent = land ? "Screen is in landscape" : "Turn your phone sideways (or widen the window)";
+      if (needMic) {
+        $("gateMic").classList.toggle("ok", micOK);
+        if (micOK) {
+          const st = $("gateMicBtn"); st.textContent = "✓ Allowed"; st.disabled = true;
+          st.classList.remove("bad"); $("gateMicTxt").textContent = "Mimi can hear you";
+        }
+      }
+      $("gateGo").disabled = !(micOK && land);
+      if ($("prGo")) $("prGo").disabled = !(practiceOK && land);
+    };
+    const onOrient = () => {
+      render();
+      if (!started) return;
+      const land = isLandscape();
+      rot.classList.toggle("show", !land);
+      if (!land && S.videoPlaying && !els.video.paused) { els.video.pause(); pausedByRotate = true; dbg("portrait -> walk video paused"); }
+      if (land && pausedByRotate) { pausedByRotate = false; startWalkVideo(); dbg("landscape again -> walk video resumed"); }
+    };
+    window.matchMedia("(orientation: landscape)").addEventListener("change", onOrient);
+    window.addEventListener("resize", onOrient);
+
+    if (needMic) {
+      // already granted on an earlier visit? then no tap is needed
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: "microphone" }).then((p) => {
+          if (p.state === "granted") { micOK = true; render(); }
+          if (p.state === "denied") micBlocked();
+          p.onchange = () => { micOK = p.state === "granted"; if (p.state === "denied") micBlocked(); render(); };
+        }).catch(() => {});
+      }
+      $("gateMicBtn").addEventListener("click", async () => {
+        try {
+          const ms = await navigator.mediaDevices.getUserMedia({ audio: true });
+          ms.getTracks().forEach((t) => t.stop());
+          micOK = true; dbg("gate: mic allowed");
+        } catch (e) { dbg("gate: mic refused " + (e && e.name)); micBlocked(); }
+        render();
+      });
+    }
+    function micBlocked() {
+      $("gateMic").classList.add("bad");
+      $("gateMicBtn").textContent = "Try again";
+      $("gateMicTxt").textContent = "Blocked — allow the microphone in your browser settings";
+    }
+
+    $("gateGo").addEventListener("click", () => {
+      if ($("gateGo").disabled) return;
+      if (needPractice) {
+        $("gateCheck").style.display = "none";
+        $("gatePractice").style.display = "";
+        dbg("gate: checks passed -> practice");
+        return;
+      }
+      beginTour();
+    });
+    if (needPractice) setupPractice(() => { practiceOK = true; render(); });
+    $("prGo").addEventListener("click", () => { if (!$("prGo").disabled) { stopPractice(); beginTour(); } });
+
+    function beginTour() {
+      started = true;
+      // Touch devices (Android Chrome): go full screen and lock to landscape. Desktop stays windowed;
+      // iOS ignores both (the rotate cover still applies).
+      // Fire-and-forget: never let a pending/refused fullscreen request block the start.
+      try {
+        const el = document.documentElement;
+        const touch = window.matchMedia("(pointer: coarse)").matches;   // phones/tablets only; never on desktop
+        if (touch && el.requestFullscreen) {
+          el.requestFullscreen({ navigationUI: "hide" })
+            .then(() => (screen.orientation && screen.orientation.lock) ? screen.orientation.lock("landscape") : null)
+            .catch((e) => dbg("fullscreen/lock not available: " + (e && e.name)));
+        }
+      } catch (e) { dbg("fullscreen not available: " + (e && e.name)); }
+      g.classList.remove("show");
+      dbg("gate passed -> start");
+      startVoice(true);   // inside the tap, so iOS also lets Mimi's audio play
+    }
+
+    render();
+    g.classList.add("show");
+  }
 })();

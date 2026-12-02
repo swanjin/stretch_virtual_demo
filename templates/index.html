@@ -3,10 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <title>Mimi — CODA Building Tour</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
+  <script>
+    // Video-only layout flag ("m"), set before first paint. Used on ALL devices (phone and
+    // desktop share the same full-screen video UI, start gate and push-to-talk button).
+    // ?mobile=0 brings back the old two-column desktop layout with the chat log.
+    (function () {
+      var q = new URLSearchParams(location.search).get("mobile");
+      if (q !== "0") document.body.classList.add("m");
+    })();
+  </script>
   <header class="topbar">
     <div class="brand">Navigation Robot Demo</div>
     <div class="status">
@@ -86,6 +95,68 @@
       </section>
     {% endif %}
   </main>
+
+  {% if not start %}
+  <!-- Phones only (shown by app.js): pre-start check (mic + landscape), and a rotate-back cover -->
+  <div id="startGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <div class="gate-card wide" id="gateCheck">
+      <div>
+        <div class="gate-step" id="gateStep1">Step 1 of 2 · Check</div>
+        <div class="gate-title" id="gateTitle">Before we start</div>
+        <div class="gate-sub">Mimi will guide you around the CODA building by voice.
+          Allow the microphone and use the screen in landscape (sideways).</div>
+      </div>
+      <div>
+        <div class="gate-list">
+          <div class="gate-row" id="gateMic">
+            <div class="gate-ic"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg></div>
+            <div class="gate-txt"><b>Microphone</b><span id="gateMicTxt">Needed to talk with Mimi</span></div>
+            <button type="button" class="gate-st" id="gateMicBtn">Allow</button>
+          </div>
+          <div class="gate-row" id="gateRot">
+            <div class="gate-ic"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg></div>
+            <div class="gate-txt"><b>Landscape mode</b><span id="gateRotTxt">Turn your phone sideways</span></div>
+            <span class="gate-st" id="gateRotSt">Rotate</span>
+          </div>
+        </div>
+        <button type="button" class="gate-go" id="gateGo" disabled>Start tour</button>
+      </div>
+    </div>
+
+    <!-- Step 2 (voice mode): practice the talk button before the tour. Runs locally — nothing is sent. -->
+    <div class="gate-card wide" id="gatePractice" style="display:none">
+      <div>
+        <div class="gate-step">Step 2 of 2 · Practice</div>
+        <div class="gate-title">Practice talking to Mimi</div>
+        <ol class="pr-steps" id="prSteps">
+          <li id="prS1"><span><b>Tap</b> the mic button</span></li>
+          <li id="prS2"><span><b>Say</b> “Hi Mimi, I'm ready for the tour!”</span></li>
+          <li id="prS3"><span><b>Tap again</b> to send</span></li>
+        </ol>
+        <div class="gate-sub pr-note">During the tour it works the same way. Mimi only hears you
+          between your two taps. You can tap while Mimi is talking to interrupt her.</div>
+      </div>
+      <div class="pr-right">
+        <div class="pr-stage">
+          <div class="pr-label" id="prLabel">Tap to talk</div>
+          <button type="button" class="vd-btn pr-btn" id="prBtn" aria-label="Practice talk button">
+            <span class="vd-ring"></span><span class="vd-icon" id="prIcon"></span>
+          </button>
+          <div class="pr-result" id="prResult" aria-live="polite"></div>
+          <button type="button" class="pr-play" id="prPlay" style="display:none">▶ Hear your recording</button>
+        </div>
+        <button type="button" class="gate-go" id="prGo" disabled>Start tour</button>
+      </div>
+    </div>
+  </div>
+  <div id="rotateGate" class="gate" role="alertdialog" aria-label="Rotate your phone">
+    <div class="gate-card">
+      <svg class="gate-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="18.5" r="1" fill="currentColor"/></svg>
+      <div class="gate-title">Please rotate your phone</div>
+      <div class="gate-sub">This tour works in landscape mode only.</div>
+    </div>
+  </div>
+  {% endif %}
 
   <script>window.APP = { mode: "{{ mode | default('research') }}", rater: "{{ rater_id | default('') }}" };</script>
   <script src="{{ url_for('static', filename='realtime-voice.js') }}"></script>

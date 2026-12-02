@@ -33,6 +33,12 @@ class RealtimeVoice {
     this._audioActive = false;   // true between output_audio_buffer.started/stopped
     this._responseActive = false;// true between response.created/done
     this.debug = !!callbacks.debug;
+    // Push-to-talk (tap to talk, tap again to send) instead of server VAD. The mic stays OFF
+    // until startTalking(); stopTalking() commits the turn and asks for the reply.
+    this.ptt = !!callbacks.pushToTalk;
+    this._talking = false;
+    this._talkStart = 0;
+    this._autoRespond = true;    // PTT equivalent of server_vad create_response
     this._transcribeModel = "gpt-realtime-whisper";
     // Web_search guidance appended to every session instruction. Its TEXT comes from app.js
     // (SEARCH_HINT, via the searchHint option) so ALL prompt content lives in one place — it is NOT
@@ -114,7 +120,7 @@ class RealtimeVoice {
             // Server VAD auto-creates exactly ONE reply per user turn. We add no other
             // reply trigger after a turn (no item/session.update/manual response) — each
             // of those spawned a second, parallel reply on top of this one.
-            turn_detection: { type: "server_vad" },
+            turn_detection: this.ptt ? null : { type: "server_vad" },
             // Force English transcription (English-native study) so STT can't render speech as Korean.
             transcription: { model: this._transcribeModel, language: "en" },
           },
@@ -176,11 +182,18 @@ class RealtimeVoice {
   }
 
   /** App-level mic intent (turned off while A/B options are on screen). */
-  setMicEnabled(enabled) { this._micWanted = !!enabled; this._applyMic(); }
+  setMicEnabled(enabled) {
+    this._micWanted = !!enabled;
+    if (!enabled && this._talking) { this._talking = false; this._send({ type: "input_audio_buffer.clear" }); }
+    this._applyMic();
+    this.cb.onMicAllowed && this.cb.onMicAllowed(this._micWanted);
+  }
+  get micAllowed() { return this._micWanted; }
 
-  /** Actual mic = app wants it AND Mimi isn't speaking (so she can't hear her own echo). */
+  /** Actual mic. VAD: app wants it AND Mimi isn't speaking (anti-echo).
+   *  PTT: app wants it AND the visitor is holding the turn (Mimi was cut off when it started). */
   _applyMic() {
-    const on = this._micWanted && !this._autoMute;
+    const on = this.ptt ? (this._micWanted && this._talking) : (this._micWanted && !this._autoMute);
     if (this.micStream) this.micStream.getAudioTracks().forEach((t) => { t.enabled = on; });
   }
 
@@ -196,12 +209,44 @@ class RealtimeVoice {
   /** Toggle the server-VAD auto-reply. OFF during arrival/A-B so the model can't talk over the A/B
    *  guide line; ON during walking/Q&A. (VAD still transcribes the user either way.) */
   setAutoRespond(on) {
+    if (this.ptt) { this._autoRespond = !!on; return; }   // no VAD in PTT; stopTalking() honours this
     // Resend the FULL input config (incl. transcription) so this partial update can't drop it.
     this._send({ type: "session.update", session: { type: "realtime", audio: { input: {
       turn_detection: { type: "server_vad", create_response: !!on },
       transcription: { model: this._transcribeModel, language: "en" },
     } } } });
   }
+
+  /** PTT: visitor starts a turn. Interrupts Mimi if she is talking. Returns false if not allowed. */
+  startTalking() {
+    if (!this.ptt || !this._micWanted || !this.dc || this.dc.readyState !== "open") return false;
+    if (this.audioEl && this.audioEl.paused) this.audioEl.play().catch(() => {});   // iOS: unlock audio on a tap
+    if (this._responseActive) this._send({ type: "response.cancel" });
+    if (this._audioActive) this._send({ type: "output_audio_buffer.clear" });
+    this._send({ type: "input_audio_buffer.clear" });
+    this._talking = true; this._talkStart = Date.now(); this._autoMute = false;
+    this._applyMic();
+    (window.__rtlog = window.__rtlog || []).push("[rt] PTT start");
+    return true;
+  }
+
+  /** PTT: visitor ends the turn. Commits the audio (after a short tail so the last syllable
+   *  arrives over WebRTC) and requests the reply, unless auto-reply is off (arrival hold).
+   *  Returns false when the tap was too short to contain speech (nothing is sent). */
+  stopTalking() {
+    if (!this.ptt || !this._talking) return false;
+    this._talking = false;
+    const held = Date.now() - this._talkStart;
+    setTimeout(() => {
+      this._applyMic();
+      if (held < 400) { this._send({ type: "input_audio_buffer.clear" }); (window.__rtlog = window.__rtlog || []).push("[rt] PTT too short, dropped"); return; }
+      this._send({ type: "input_audio_buffer.commit" });
+      if (this._autoRespond) this._send({ type: "response.create" });
+      (window.__rtlog = window.__rtlog || []).push("[rt] PTT commit (" + held + "ms, reply=" + this._autoRespond + ")");
+    }, 350);
+    return held >= 400;
+  }
+  get talking() { return this._talking; }
 
   /** Generate a reply under a GIVEN instruction (overrides the session for THIS one response).
    *  Resolves when the spoken reply finishes. Used by the manual skip transition. */
@@ -262,8 +307,8 @@ class RealtimeVoice {
     }
 
     // anti-echo mic gating tied to Mimi's actual audio playback
-    if (t === "output_audio_buffer.started") { this._audioActive = true; this._autoMute = true; this._applyMic(); return; }
-    if (t === "output_audio_buffer.stopped") { this._audioActive = false; this._autoMute = false; this._applyMic(); return; }
+    if (t === "output_audio_buffer.started") { this._audioActive = true; this._autoMute = true; this._applyMic(); this.cb.onSpeaking && this.cb.onSpeaking(true); return; }
+    if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") { this._audioActive = false; this._autoMute = false; this._applyMic(); this.cb.onSpeaking && this.cb.onSpeaking(false); return; }
 
     // user speech-to-text (streaming delta + final completed)
     if (t.startsWith("conversation.item.input_audio_transcription")) {
@@ -272,6 +317,7 @@ class RealtimeVoice {
         const txt = (ev.transcript || this._userText || "").trim();
         this._userText = "";
         if (txt && this.cb.onUserText) this.cb.onUserText(txt);
+        this.cb.onUserTranscribed && this.cb.onUserTranscribed(txt);
       }
       return;
     }
