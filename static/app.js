@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v29-nopreamble";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v30-nothumbs";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -1109,11 +1109,10 @@
 
   // ---------------------------------------------------------------- overview (first screen)
   // Shows the two stages before anything starts: the practice session (talk button + both robot
-  // personas at the practice spot) and the main tour with a picture of every stop. The pictures are
-  // the last frame of each walk video (static/thumbs/<video id>.jpg). ?overview=0 skips it.
+  // personas at the practice spot) and the main tour. ?overview=0 skips it.
   const OV = { back: null, reopen: null };
   // Card shown once, right before the first main-tour stop: the order of every stop
-  // (walk + small talk, choose a persona, listen, Q&A) and the pictures of the stops.
+  // (walk + small talk, choose a persona, listen, Q&A).
   // Resolves true when "Start main tour" is pressed, false when Back closes it.
   const S2 = { pending: null, cancel: null };
   const needStage2 = (name) => !S._stage2Seen && S.practice.size > 0 && !isPractice(name) && !!$("gateStage2") &&
@@ -1154,22 +1153,11 @@
   function showOverview(next) {
     const g = $("startGate"), card = $("gateOverview");
     if (!g || !card || !S.seq.length || new URLSearchParams(location.search).get("overview") === "0") { next(); return; }
-    const fig = (n, label) => {
-      const f = document.createElement("figure");
-      const img = document.createElement("img"); img.alt = S.stops[n].name; img.loading = "lazy";
-      img.src = "/static/thumbs/" + vidOf(n) + ".jpg";
-      const c = document.createElement("figcaption");
-      const b = document.createElement("b"); b.textContent = label;
-      c.appendChild(b); c.appendChild(document.createTextNode(S.stops[n].name));
-      f.appendChild(img); f.appendChild(c); return f;
-    };
-    S.seq.filter((n) => !isPractice(n)).forEach((n) => { if ($("ovTour")) $("ovTour").appendChild(fig(n, String(realNo(n)))); });
     $("ovCount").textContent = "· " + realTotal() + " stops";
     $("s2Count").textContent = realTotal() + " stops";
     if (INPUT_MODE !== "voice" || !IS_M) $("ovMic").style.display = "none";   // no talk-button practice there
     else $("chillStep").textContent = "Practice 2 of 2";            // 1 of 2 is the talk-button practice
     if (!S.practice.size) $("ovSec1").style.display = "none";                  // deploy mode: no practice session
-    S.seq.filter(isPractice).slice(0, 1).forEach((n) => { if ($("chillThumb")) $("chillThumb").appendChild(fig(n, "Practice")); });
     // Two pages: 1 = practice session, 2 = main tour. Deploy mode has no practice session: page 2 only.
     const pages = [card];   // one page: both stages
     let i = 0, passed = false, started = false;
