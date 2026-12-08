@@ -45,6 +45,11 @@ class RealtimeVoice {
     // hardcoded here. Only the voice model needs it (it decides to CALL the web_search function tool
     // declared below); the text driver never calls a tool, so it ignores this option.
     this._toolNote = callbacks.searchHint || "";
+    // Web search belongs to the at-location Q&A only. While walking it let the model look up and
+    // reveal the next stop ("let me check" + the answer = two turns in a row with no visitor turn).
+    this._searchOK = () => !callbacks.getPhase || callbacks.getPhase() === "qa";
+    this._pendingInstr = null;   // instructions waiting for the current response to finish
+    this._read = null;           // speak() in progress: { text, tries, redo, muted } (preamble guard)
     // Domain vocabulary that WOULD bias speech-to-text toward tour terms (e.g. "CODA" -> "corner").
     // NOTE: currently UNUSED — this realtime transcription model REJECTS a transcription.prompt param,
     // and that rejection fails the WHOLE session.update (dropping instructions + transcription). Kept
@@ -103,7 +108,7 @@ class RealtimeVoice {
       type: "session.update",
       session: {
         type: "realtime",
-        instructions: (instructions || "You are a friendly assistant. Speak only in English.") + this._toolNote,
+        instructions: (instructions || "You are a friendly assistant. Speak only in English.") + (this._searchOK() ? this._toolNote : ""),
         tools: [{
           type: "function",
           name: "web_search",
@@ -161,19 +166,33 @@ class RealtimeVoice {
   speak(text) {
     return new Promise((resolve) => {
       let done = false;
-      const finish = () => { if (!done) { done = true; this._speakResolve = null; resolve(); } };
+      const finish = () => { if (!done) { done = true; this._speakResolve = null; this._endRead(); resolve(); } };
       this._speakResolve = finish;
-      this._send({
-        type: "response.create",
-        response: {
-          output_modalities: ["audio"],
-          instructions:
-            "Read the following line to the visitor exactly as written, word for word, " +
-            "with no additions, preface, or commentary:\n\n" + text,
-        },
-      });
-      setTimeout(finish, 20000); // safety: never hang the tour if 'done' is missed
+      this._read = { text, tries: 0, redo: false, muted: null };
+      this._sendRead(text);
+      // safety: never hang the tour if 'done' is missed (long scripted lines need more than 20 s)
+      setTimeout(finish, Math.max(20000, (text || "").split(/\s+/).length * 700));
     });
+  }
+
+  /** One read-aloud request. The model must say ONLY the line: no preamble before it. */
+  _sendRead(text) {
+    this._send({
+      type: "response.create",
+      response: {
+        output_modalities: ["audio"],
+        instructions:
+          "Your whole reply is the line below, read aloud exactly as written, word for word. " +
+          "Start with its first word and stop after its last word. Do NOT use a preamble: say nothing " +
+          "before the line and nothing after it. Do not react to what the visitor just said (the line " +
+          "already does that), and do not comment on what you are about to do.\n\nLINE:\n" + text,
+      },
+    });
+  }
+  /** Leave read mode; give the speaker back if the guard muted it. */
+  _endRead() {
+    const r = this._read; this._read = null;
+    if (r && r.muted !== null && this.audioEl) this.audioEl.muted = r.muted;
   }
 
   /** Mute/unmute the assistant's voice (used while A/B options are on screen). */
@@ -199,12 +218,27 @@ class RealtimeVoice {
 
   /** Cancel Mimi's in-progress reply (used at arrival so she doesn't talk over the A/B). */
   cancelResponse() { if (this._responseActive) this._send({ type: "response.cancel" }); }
+  /** Stop Mimi right now (Skip / Back): cancel the reply being generated, drop the audio that is still
+   *  playing out (a finished reply can keep playing for many seconds), and release speak()/generateWith(). */
+  interrupt() {
+    this.cancelResponse();
+    if (this._audioActive) this._send({ type: "output_audio_buffer.clear" });
+    this._speakAfterAudio = false;
+    if (this._speakResolve) this._speakResolve();
+  }
 
   /**
    * Re-steer the model for the current phase by replacing the session instructions.
    * session.update does NOT trigger a response, so applying it between turns is safe.
    */
-  setInstructions(text) { this._send({ type: "session.update", session: { type: "realtime", instructions: (text || "") + this._toolNote } }); }
+  setInstructions(text) {
+    // Changing instructions in the MIDDLE of a reply made the model restart it (two utterances in one
+    // response). So while a reply is in progress, hold the update and apply it at response.done.
+    if (this._responseActive) { this._pendingInstr = text || ""; return; }
+    this._pendingInstr = null;
+    this._send({ type: "session.update", session: { type: "realtime",
+      instructions: (text || "") + (this._searchOK() ? this._toolNote : "") } });
+  }
 
   /** Toggle the server-VAD auto-reply. OFF during arrival/A-B so the model can't talk over the A/B
    *  guide line; ON during walking/Q&A. (VAD still transcribes the user either way.) */
@@ -268,6 +302,14 @@ class RealtimeVoice {
     try { query = JSON.parse(fc.arguments || "{}").query || ""; } catch (_) {}
     (window.__rtlog = window.__rtlog || []).push("[rt] web_search -> " + query);
     let result = "Sorry, I couldn't find that right now.";
+    if (!this._searchOK()) {
+      (window.__rtlog = window.__rtlog || []).push("[rt] web_search refused (not in Q&A)");
+      this._send({ type: "conversation.item.create", item: { type: "function_call_output", call_id: fc.call_id,
+        output: "Search is not available right now. Do NOT state any fact about a place. In one short sentence, " +
+                "tell the visitor they will find out when you get there." } });
+      this._send({ type: "response.create" });
+      return;
+    }
     try {
       const r = await fetch("/search", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query }) }).then((r) => r.json());
@@ -306,9 +348,28 @@ class RealtimeVoice {
       return;
     }
 
+    // Read-aloud guard. gpt-realtime-2 can open a reply with a "preamble" item (phase "commentary",
+    // e.g. "Cool, let me put on my tour guide voice") before the real one. During speak() that is an
+    // unscripted line, so cancel the response, keep it silent, and ask for the read again.
+    if (t === "response.output_item.added" && this._read && !this._read.redo &&
+        ev.item && ev.item.phase === "commentary" && this._read.tries < 2) {
+      const r = this._read;
+      r.redo = true; r.tries++;
+      if (this.audioEl) { if (r.muted === null) r.muted = this.audioEl.muted; this.audioEl.muted = true; }
+      this._send({ type: "response.cancel" });
+      this._send({ type: "output_audio_buffer.clear" });
+      (window.__rtlog = window.__rtlog || []).push("[rt] read: preamble cancelled (try " + r.tries + ")");
+      return;
+    }
+
     // anti-echo mic gating tied to Mimi's actual audio playback
     if (t === "output_audio_buffer.started") { this._audioActive = true; this._autoMute = true; this._applyMic(); this.cb.onSpeaking && this.cb.onSpeaking(true); return; }
-    if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") { this._audioActive = false; this._autoMute = false; this._applyMic(); this.cb.onSpeaking && this.cb.onSpeaking(false); return; }
+    if (t === "output_audio_buffer.stopped" || t === "output_audio_buffer.cleared") {
+      this._audioActive = false; this._autoMute = false; this._applyMic(); this.cb.onSpeaking && this.cb.onSpeaking(false);
+      // speak() was waiting for the voice to finish playing (see response.done)
+      if (this._speakAfterAudio) { this._speakAfterAudio = false; if (this._speakResolve) this._speakResolve(); }
+      return;
+    }
 
     // user speech-to-text (streaming delta + final completed)
     if (t.startsWith("conversation.item.input_audio_transcription")) {
@@ -337,6 +398,16 @@ class RealtimeVoice {
       }
       case "response.done": {
         this._responseActive = false;
+        if (this._pendingInstr != null) { const p = this._pendingInstr; this.setInstructions(p); }   // held update
+        // The read was cancelled because it opened with a preamble: drop that text and read again.
+        if (this._read && this._read.redo) {
+          const r = this._read;
+          r.redo = false;
+          this._asstText = ""; this._itemText = ""; this._emitted = true;
+          if (this.audioEl && r.muted !== null) { this.audioEl.muted = r.muted; r.muted = null; }
+          this._sendRead(r.text);
+          break;
+        }
         // Tool call? Run web_search server-side, return result, then let Mimi voice the answer.
         const _fc = ((ev.response && ev.response.output) || []).find((it) => it && it.type === "function_call");
         if (_fc && _fc.name === "web_search") { this._handleToolCall(_fc); }
@@ -351,7 +422,9 @@ class RealtimeVoice {
         this.cb.onResponseDone && this.cb.onResponseDone(this._asstText.trim());
         this._asstText = ""; this._itemText = "";
         this._emitted = true;
-        if (this._speakResolve) this._speakResolve();  // unblock speak()
+        // Unblock speak(). The text is done before the voice has finished playing, so while audio is
+        // still playing wait for output_audio_buffer.stopped: what comes next must not cover the voice.
+        if (this._speakResolve) { if (this._audioActive) this._speakAfterAudio = true; else this._speakResolve(); }
         break;
       }
       case "error":

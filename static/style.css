@@ -357,21 +357,23 @@ body.m .option-card .btn { font-size: 14px; padding: 8px 12px; border-radius: 10
 body.m:has(#options[style*="block"]) #voiceDock { visibility: hidden; }
 body.m:has(#textInput[style*="block"]) #options { bottom: calc(60px + env(safe-area-inset-bottom)); }
 
-/* End Tour: pill just left of the talk button (Q&A can continue at the last stop) */
+/* End Tour: pill in the bottom-right corner (Q&A can continue at the last stop) */
 body.m #exitArea {
   position: fixed; z-index: 26; margin: 0 !important;
-  right: calc(110px + env(safe-area-inset-right)); bottom: calc(28px + env(safe-area-inset-bottom));
+  right: calc(18px + env(safe-area-inset-right)); bottom: calc(28px + env(safe-area-inset-bottom));
 }
 body.m #exitBtn { font-size: 14px !important; padding: 10px 18px !important; border-radius: 999px !important; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
 
-/* talk dock: bottom-right corner, status label to the left of the button */
-body.m #voiceDock {
-  left: auto; transform: none; flex-direction: row; align-items: center;
-  right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom));
+/* talk dock: bottom centre, large button with the status label above it (size follows screen height) */
+body.m #voiceDock { bottom: calc(20px + env(safe-area-inset-bottom)); gap: 10px; }
+body.m #voiceDock .vd-btn {
+  --sz: clamp(84px, 21vh, 108px); width: var(--sz); height: var(--sz);
+  box-shadow: 0 10px 34px rgba(0,0,0,.5), 0 0 0 4px rgba(255,255,255,.28);
 }
-body.m #voiceDock .vd-btn { width: 68px; height: 68px; }
-/* with End Tour showing, the label would collide with it: move the label above the button */
-body.m:has(#exitArea[style*="block"]) #voiceDock { flex-direction: column; align-items: flex-end; }
+body.m #voiceDock .vd-icon svg { width: calc(var(--sz) * .42); height: calc(var(--sz) * .42); }
+body.m #voiceDock .vd-bars { height: 36px; gap: 5px; }
+body.m #voiceDock .vd-bars i { width: 5px; }
+body.m #voiceDock .vd-label { font-size: 16px; font-weight: 600; padding: 9px 18px; background: rgba(18,18,22,.78); }
 
 /* ------------------------------------------------------------------ start / rotate gates (phones) */
 .gate {
@@ -542,3 +544,447 @@ body.ptt .chat-input:has(#micBtn) { display: none !important; }
 #voiceDock.your-turn .vd-label { background: rgba(16,163,127,.9); }
 @keyframes vdNudge { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.12); } }
 @media (prefers-reduced-motion: reduce) { #voiceDock.your-turn .vd-btn, #voiceDock.your-turn .vd-ring { animation: none !important; } }
+
+/* A/B choice: comparison table with no grid lines. Column A is blue, column B is orange. */
+table.ab { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+table.ab th, table.ab td { border: 0; padding: 8px 12px; text-align: left; vertical-align: middle; }
+table.ab .k { width: 78px; color: #777; font-size: 12px; font-weight: 400; padding-left: 4px; }
+table.ab .sp { width: 10px; padding: 0; }
+table.ab .a { background: #E6F1FB; color: #0C447C; }
+table.ab .b { background: #FAECE7; color: #712B13; }
+table.ab thead .a, table.ab thead .b { font-size: 16px; font-weight: 700; padding-top: 11px; border-radius: 12px 12px 0 0; }
+table.ab thead span { display: block; font-size: 12px; font-weight: 500; margin-top: 1px; }
+table.ab thead .a span { color: #185FA5; }
+table.ab thead .b span { color: #993C1D; }
+table.ab tfoot .a, table.ab tfoot .b { padding-bottom: 12px; border-radius: 0 0 12px 12px; }
+table.ab .btn { width: 100%; border: 0; color: #fff; font-weight: 600; padding: 9px 10px; border-radius: 10px; }
+table.ab .a .btn { background: #185FA5; }
+table.ab .b .btn { background: #993C1D; }
+table.ab .btn:disabled { cursor: default; }
+body.m table.ab { font-size: 13px; }
+body.m table.ab th, body.m table.ab td { padding: 5px 10px; }
+body.m table.ab .k { color: #c9ccd3; width: 66px; }
+body.m table.ab thead .a, body.m table.ab thead .b { padding-top: 8px; font-size: 15px; }
+body.m table.ab tfoot .a, body.m table.ab tfoot .b { padding-bottom: 9px; }
+body.m table.ab .btn { padding: 8px 10px; font-size: 14px; }
+
+/* ------------------------------------------------------------------ stages: chip, overview, stage card */
+.stage-chip { display: inline-block; font: 700 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 5px 10px;
+  border-radius: 999px; white-space: nowrap; vertical-align: middle; text-shadow: none; }
+.stage-chip.practice { background: #EF9F27; color: #412402; }
+.stage-chip.tour { background: #1D9E75; color: #fff; }
+#progress .stage-chip { margin-right: 6px; }
+
+.gate-card.ov { width: min(940px, 100%); text-align: left; margin: auto; }
+.ov-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 12px 0 14px; }
+.ov-sec { background: rgba(255,255,255,.06); border-radius: 14px; padding: 12px; min-width: 0; }
+.ov-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.ov-count { font-size: 12px; color: rgba(255,255,255,.65); }
+.ov-note { font-size: 13px; color: rgba(255,255,255,.75); margin: 0 0 10px; }
+.ov-list { margin: 0 0 10px; padding-left: 20px; font-size: 13px; }
+.ov-list li { margin: 0 0 6px; }
+.ov-list b { display: block; font-size: 14px; }
+.ov-list span { color: rgba(255,255,255,.65); }
+.ov-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.ov-thumbs.one { grid-template-columns: minmax(0, 1fr); }
+.ov-thumbs figure { margin: 0; min-width: 0; }
+.ov-thumbs img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #222; }
+.ov-thumbs figcaption { font-size: 11px; line-height: 1.25; margin-top: 4px; color: rgba(255,255,255,.85); }
+.ov-thumbs figcaption b { color: #5DCAA5; margin-right: 3px; }
+.ov-thumbs.one figcaption b { color: #EF9F27; }
+@media (min-width: 700px) { .ov-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); } }
+@media (max-width: 520px) { .ov-thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-height: 460px) { .gate-card.ov .gate-title { font-size: 17px; } .ov-grid { margin: 8px 0 10px; gap: 10px; }
+  .ov-sec { padding: 9px; } .ov-list { font-size: 12px; } .gate-card.ov .gate-go { padding: 10px; } }
+
+#stageCard { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; pointer-events: none; }
+#stageCard.show { display: flex; animation: stageIn .35s ease-out; }
+#stageCard .sc { background: rgba(18,20,26,.93); color: #fff; border-radius: 18px; padding: 22px 32px; text-align: center;
+  max-width: min(540px, 90%); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+#stageCard .sc-title { font-size: 26px; font-weight: 700; margin: 12px 0 6px; }
+#stageCard .sc-sub { font-size: 15px; line-height: 1.45; color: rgba(255,255,255,.8); }
+@keyframes stageIn { from { transform: scale(.94); } to { transform: none; } }
+
+/* A/B persona box: larger */
+table.ab { font-size: 16px; }
+table.ab th, table.ab td { padding: 10px 14px; }
+table.ab .k { width: 86px; font-size: 13px; }
+table.ab thead .a, table.ab thead .b { font-size: 18px; padding-top: 13px; }
+table.ab thead span { font-size: 13px; }
+table.ab .btn { padding: 12px 10px; font-size: 16px; }
+#options .panel-title { font-size: 17px; }
+body.m #options { width: min(780px, calc(100% - 24px)); padding: 14px; }
+body.m #options .panel-title { font-size: 16px; margin: 0 0 10px !important; }
+body.m table.ab { font-size: 15px; }
+body.m table.ab th, body.m table.ab td { padding: 7px 14px; }
+body.m table.ab .k { width: 78px; font-size: 13px; }
+body.m table.ab thead .a, body.m table.ab thead .b { font-size: 17px; padding-top: 10px; }
+body.m table.ab tfoot .a, body.m table.ab tfoot .b { padding-bottom: 11px; }
+body.m table.ab .btn { padding: 11px 10px; font-size: 16px; }
+@media (max-height: 400px) { body.m table.ab th, body.m table.ab td { padding: 4px 12px; } body.m table.ab { font-size: 14px; }
+  body.m table.ab .btn { padding: 8px 10px; font-size: 15px; } }
+
+/* ------------------------------------------------------------------ larger type for overview, stages and the persona box */
+.stage-chip { font-size: 15px; padding: 7px 13px; }
+body.m .left .meta { font-size: 15px; max-width: 65%; }
+body.m .left > div:has(> #skipBtn) { top: calc(42px + env(safe-area-inset-top)); }
+.gate-card.ov { width: min(1120px, 100%); }
+.gate-card.ov .gate-step { font-size: 14px; }
+.gate-card.ov .gate-title { font-size: 30px; }
+.gate-card.ov .gate-go { font-size: 20px; padding: 16px; }
+.ov-count { font-size: 16px; }
+.ov-note { font-size: 18px; }
+.ov-list { font-size: 16px; padding-left: 24px; }
+.ov-list b { font-size: 19px; }
+.ov-thumbs figcaption { font-size: 15px; margin-top: 6px; }
+#stageCard .sc { padding: 28px 40px; max-width: min(680px, 92%); }
+#stageCard .sc-title { font-size: 36px; }
+#stageCard .sc-sub { font-size: 20px; }
+#options .panel-title { font-size: 21px; }
+table.ab { font-size: 19px; }
+table.ab .k { width: 104px; font-size: 16px; }
+table.ab thead .a, table.ab thead .b { font-size: 22px; }
+table.ab thead span { font-size: 16px; }
+table.ab .btn { font-size: 19px; padding: 13px 10px; }
+body.m #options { width: min(860px, calc(100% - 24px)); }
+body.m #options .panel-title { font-size: 20px; }
+body.m table.ab { font-size: 18px; }
+body.m table.ab .k { width: 96px; font-size: 15px; }
+body.m table.ab thead .a, body.m table.ab thead .b { font-size: 21px; }
+body.m table.ab thead span { font-size: 15px; }
+body.m table.ab .btn { font-size: 18px; padding: 12px 10px; }
+@media (max-height: 460px) {
+  .gate-card.ov .gate-title { font-size: 22px; } .gate-card.ov .gate-go { font-size: 17px; padding: 11px; }
+  .ov-note { font-size: 15px; } .ov-list { font-size: 14px; } .ov-list b { font-size: 16px; } .ov-thumbs figcaption { font-size: 13px; }
+  #stageCard .sc-title { font-size: 28px; } #stageCard .sc-sub { font-size: 17px; }
+  body.m #options .panel-title { font-size: 17px; margin: 0 0 6px !important; }
+  body.m table.ab { font-size: 16px; } body.m table.ab th, body.m table.ab td { padding: 4px 12px; }
+  body.m table.ab thead .a, body.m table.ab thead .b { font-size: 18px; padding-top: 7px; }
+  body.m table.ab .btn { font-size: 16px; padding: 8px 10px; }
+}
+
+/* ------------------------------------------------------------------ even larger type (second pass) */
+.stage-chip { font-size: 18px; padding: 8px 15px; }
+body.m .left .meta { font-size: 18px; max-width: 70%; }
+body.m .left > div:has(> #skipBtn) { top: calc(50px + env(safe-area-inset-top)); }
+.gate-card.ov { width: min(1280px, 100%); }
+.gate-card.ov .gate-step { font-size: 16px; }
+.gate-card.ov .gate-title { font-size: 38px; }
+.gate-card.ov .gate-go { font-size: 24px; padding: 18px; }
+.ov-count { font-size: 19px; }
+.ov-note { font-size: 22px; }
+.ov-list { font-size: 19px; padding-left: 28px; }
+.ov-list b { font-size: 23px; }
+.ov-thumbs figcaption { font-size: 18px; }
+#stageCard .sc { padding: 34px 48px; max-width: min(820px, 94%); }
+#stageCard .sc-title { font-size: 46px; }
+#stageCard .sc-sub { font-size: 25px; }
+#options .panel-title { font-size: 25px; }
+table.ab { font-size: 23px; }
+table.ab .k { width: 124px; font-size: 19px; }
+table.ab thead .a, table.ab thead .b { font-size: 27px; }
+table.ab thead span { font-size: 19px; }
+table.ab .btn { font-size: 23px; padding: 15px 10px; }
+body.m #options { width: min(1000px, calc(100% - 24px)); }
+body.m #options .panel-title { font-size: 24px; }
+body.m table.ab { font-size: 22px; }
+body.m table.ab .k { width: 116px; font-size: 18px; }
+body.m table.ab thead .a, body.m table.ab thead .b { font-size: 26px; }
+body.m table.ab thead span { font-size: 18px; }
+body.m table.ab .btn { font-size: 22px; padding: 14px 10px; }
+@media (max-height: 460px) {
+  .stage-chip { font-size: 15px; padding: 6px 12px; } body.m .left .meta { font-size: 15px; }
+  body.m .left > div:has(> #skipBtn) { top: calc(40px + env(safe-area-inset-top)); }
+  .gate-card.ov .gate-title { font-size: 26px; } .gate-card.ov .gate-go { font-size: 19px; padding: 12px; }
+  .ov-note { font-size: 17px; } .ov-list { font-size: 16px; } .ov-list b { font-size: 18px; } .ov-thumbs figcaption { font-size: 14px; }
+  #stageCard .sc { padding: 22px 30px; } #stageCard .sc-title { font-size: 34px; } #stageCard .sc-sub { font-size: 20px; }
+  body.m #options { padding: 10px 12px; }
+  body.m #options .panel-title { font-size: 20px; margin: 0 0 6px !important; }
+  body.m table.ab { font-size: 19px; } body.m table.ab th, body.m table.ab td { padding: 3px 12px; }
+  body.m table.ab .k { width: 96px; font-size: 16px; }
+  body.m table.ab thead .a, body.m table.ab thead .b { font-size: 21px; padding-top: 6px; }
+  body.m table.ab thead span { font-size: 15px; }
+  body.m table.ab .btn { font-size: 18px; padding: 8px 10px; }
+}
+
+/* Talk button position. Desktop: bottom centre. Phones and tablets (touch): bottom-right corner, so it does not
+   cover the middle of the video; End Tour moves to the bottom-left corner there. */
+@media (pointer: coarse) {
+  body.m #voiceDock { left: auto; transform: none; align-items: flex-end;
+    right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); }
+  body.m #exitArea { right: auto; left: calc(18px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+}
+
+/* ------------------------------------------------------------------ abclean: persona box in the app's own look.
+   Both columns use the same neutral surface and the same green button as the rest of the app, so neither persona
+   stands out by colour. */
+table.ab .a, table.ab .b { background: #f4f5f7; color: #1c1e22; }
+table.ab thead .a span, table.ab thead .b span { color: #6b7078; }
+table.ab .a .btn, table.ab .b .btn { background: #10a37f; color: #fff; }
+table.ab .a .btn:hover:not(:disabled), table.ab .b .btn:hover:not(:disabled) { background: #0d8f6f; }
+body.m table.ab .a, body.m table.ab .b { background: rgba(255,255,255,.09); color: #fff; }
+body.m table.ab thead .a span, body.m table.ab thead .b span { color: rgba(255,255,255,.62); }
+body.m table.ab .k { color: rgba(255,255,255,.62); }
+body.m table.ab tbody tr + tr .a, body.m table.ab tbody tr + tr .b { box-shadow: inset 0 1px 0 rgba(255,255,255,.07); }
+
+/* Main tour: no comparison table, only the title and the two buttons. */
+#options.compact table.ab thead, #options.compact table.ab tbody, #options.compact table.ab .k { display: none; }
+#options.compact table.ab .a, #options.compact table.ab .b { background: transparent; padding: 0; border-radius: 0; }
+#options.compact table.ab .sp { width: 14px; }
+#options.compact table.ab .btn { padding: 18px 10px; }
+body.m #options.compact { width: min(720px, calc(100% - 24px)); }
+@media (max-height: 460px) { #options.compact table.ab .btn { padding: 12px 10px; } }
+
+/* Stage change notice: a strip near the top, so the video stays visible. */
+#stageCard { inset: auto 0 auto 0; top: calc(104px + env(safe-area-inset-top)); align-items: flex-start; }
+#stageCard .sc { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px 20px; border-radius: 14px;
+  max-width: min(900px, calc(100% - 24px)); background: rgba(18,20,26,.82); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+#stageCard .sc-title { font-size: 24px; margin: 0; white-space: nowrap; }
+#stageCard .sc-sub { font-size: 18px; line-height: 1.3; }
+@keyframes stageIn { from { transform: translateY(-10px); } to { transform: none; } }
+@media (max-height: 460px) { #stageCard { top: calc(80px + env(safe-area-inset-top)); } #stageCard .sc { padding: 8px 14px; gap: 10px; }
+  #stageCard .sc-title { font-size: 19px; } #stageCard .sc-sub { font-size: 15px; } }
+@media (max-width: 620px) { #stageCard .sc { flex-wrap: wrap; gap: 4px 10px; } #stageCard .sc-title { white-space: normal; } }
+
+/* ------------------------------------------------------------------ overview in two pages */
+.gate-card.ov .gate-title .stage-chip { margin-right: 10px; }
+.gate-card.ov .gate-title .ov-count { margin-left: 8px; font-weight: 500; }
+.ov-grid.p1, .ov-grid.p2 { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 700px) { .ov-grid.p1 { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; } }
+.ov-grid.p1 .ov-list { margin-bottom: 0; }
+.ov-grid.p1 .ov-list li { margin-bottom: 12px; }
+@media (max-height: 460px) { .ov-grid.p1 .ov-list li { margin-bottom: 5px; } }
+
+/* Persona names: the letter in a box, then the persona name (Functional / Social) as the main word. */
+.ab-badge { display: inline-block; font-style: normal; font-weight: 800; line-height: 1; padding: .22em .5em; margin-right: .5em;
+  border: 2px solid currentColor; border-radius: .35em; vertical-align: .08em; }
+.ab-name { font-weight: 800; font-size: 1.15em; }
+.ab-tail { font-style: normal; font-weight: 500; font-size: .72em; margin-left: .45em; opacity: .7; white-space: nowrap; }
+table.ab thead .a, table.ab thead .b { padding-bottom: 10px; }
+table.ab .btn .ab-badge { font-size: .85em; }
+
+/* ------------------------------------------------------------------ skip-admin: fixed top-right, above every screen */
+#skipBtn, body.m #skipBtn { position: fixed; z-index: 10000; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  font-size: 14px; padding: 7px 14px !important; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff;
+  border: 1px solid rgba(255,255,255,.4); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+#skipBtn:hover { background: rgba(0,0,0,.75); }
+#skipBtn:disabled { opacity: .45; cursor: default; }
+body.m:not(:has(.gate.show)) #skipBtn { top: calc(62px + env(safe-area-inset-top)); }   /* under the time bar */
+@media (max-height: 460px) { #skipBtn, body.m #skipBtn { font-size: 12px; padding: 5px 11px !important; } }
+
+/* Practice: the column whose turn it is has a green frame and a "Listen now" tag; the other column is dimmed. */
+#options[data-step="A"] table.ab .b, #options[data-step="B"] table.ab .a { opacity: .38; }
+#options[data-step="A"] table.ab .a, #options[data-step="B"] table.ab .b { box-shadow: inset 3px 0 0 #39d98a, inset -3px 0 0 #39d98a; }
+#options[data-step="A"] table.ab thead .a, #options[data-step="B"] table.ab thead .b { box-shadow: inset 3px 0 0 #39d98a, inset -3px 0 0 #39d98a, inset 0 3px 0 #39d98a; }
+#options[data-step="A"] table.ab tfoot .a, #options[data-step="B"] table.ab tfoot .b { box-shadow: inset 3px 0 0 #39d98a, inset -3px 0 0 #39d98a, inset 0 -3px 0 #39d98a; }
+#options[data-step="A"] table.ab thead .a::after, #options[data-step="B"] table.ab thead .b::after {
+  content: "Listen now"; float: right; font-size: .58em; font-weight: 700; line-height: 1; padding: .5em .8em; margin-top: .25em;
+  border-radius: 999px; background: #39d98a; color: #06281a; }
+#options[data-step] table.ab .btn:not(:disabled) { animation: abPulse 1.4s ease-in-out infinite; }
+#options[data-step=""] table.ab .btn { animation: none; }
+@keyframes abPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(57,217,138,.55); } 50% { box-shadow: 0 0 0 9px rgba(57,217,138,0); } }
+
+/* Back + Skip (admin): one group, fixed top-right */
+#adminNav { position: fixed; z-index: 10000; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right));
+  display: flex; gap: 8px; }
+body.m:not(:has(.gate.show)) #adminNav { top: calc(62px + env(safe-area-inset-top)); }   /* under the time bar */
+#adminNav #skipBtn, body.m #adminNav #skipBtn { position: static; }
+#backBtn { font-size: 14px; padding: 7px 14px !important; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff;
+  border: 1px solid rgba(255,255,255,.4); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+#backBtn:hover { background: rgba(0,0,0,.75); }
+#backBtn:disabled { opacity: .45; cursor: default; }
+@media (max-height: 460px) { #backBtn { font-size: 12px; padding: 5px 11px !important; } }
+
+/* Stage overview (one page): stage name next to its chip */
+.ov-stage { font-size: 24px; font-weight: 700; }
+.ov-head { gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+@media (max-height: 460px) { .ov-stage { font-size: 19px; } .ov-head { margin-bottom: 6px; } }
+
+/* First screen (outline only, no pictures) and the Stage 2 card */
+.gate-card.ov.brief { width: min(760px, 100%); }
+.gate-card.ov.brief .ov-head { margin-bottom: 0; }
+.gate-card.ov.brief #ovSec1 .ov-head { margin-bottom: 10px; }
+.gate-card.ov.brief .ov-list { margin-bottom: 0; }
+.gate-card.ov.brief .ov-list li:last-child { margin-bottom: 0; }
+.ov-grid.s2 { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 700px) { .ov-grid.s2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; } }
+.ov-grid.s2 .ov-list { margin-bottom: 0; }
+.ov-grid.s2 .ov-list li { margin-bottom: 10px; }
+.ov-grid.s2 .ov-thumbs figcaption { font-size: 14px; }
+@media (max-height: 460px) { .ov-grid.s2 .ov-list li { margin-bottom: 4px; } .ov-grid.s2 .ov-thumbs figcaption { font-size: 12px; } }
+
+/* ------------------------------------------------------------------ unified: one look for every stage screen.
+   Stage 1 = amber chip, Stage 2 = green chip, everywhere (first screen, practice cards, main-tour card, progress line).
+   One green for actions (#10a37f) and one light green for highlights (#39d98a). */
+.stage-chip.tour { background: #10a37f; color: #fff; }
+.stage-chip.practice { background: #EF9F27; color: #412402; }
+.stage-head { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+.stage-sub { font-size: 17px; font-weight: 600; color: rgba(255,255,255,.72); }
+.gate-step { color: rgba(255,255,255,.72); }
+.ov-thumbs figcaption b { color: #39d98a; }
+.ov-thumbs.one figcaption b { color: #EF9F27; }
+.gate-card.wide .stage-head .stage-chip { font-size: 15px; padding: 6px 12px; }
+.gate-card.wide .stage-sub { font-size: 14px; }
+@media (max-height: 460px) { .stage-head { margin-bottom: 6px; } .stage-sub { font-size: 14px; } }
+/* Mic check and talk-button practice were sized for a phone; on a large screen bring them up to the size of the other stage screens. */
+@media (min-width: 900px) and (min-height: 600px) { #gateCheck, #gatePractice { zoom: 1.45; } }
+
+/* ================================================================== theme-warm
+   One visual system for every screen: warm neutral surfaces, serif titles, sans body, one accent.
+   Tokens first; everything below only re-colours and re-types what the rules above lay out. */
+:root {
+  --t-serif: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --t-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* light surfaces (two-column chat layout, start page) */
+  --l-bg: #FAF9F5; --l-surface: #FFFFFF; --l-sunken: #F0EEE6; --l-line: #E8E6DC; --l-text: #141413; --l-muted: #6F6E68;
+  /* dark surfaces (video layout, gates, overlays) */
+  --d-bg: #262624; --d-surface: #30302E; --d-raised: #3A3A37; --d-line: rgba(250,249,245,.10);
+  --d-text: #FAF9F5; --d-muted: #B8B5A9; --d-glass: rgba(38,38,36,.86);
+  /* accent (actions, "your turn") and the two stage colours */
+  --accent: #C96442; --accent-hover: #B5573A; --accent-soft: #D97757; --on-accent: #FFFFFF;
+  --stage1: #D4A27F; --on-stage1: #3B2A1A; --stage2: #788C5D; --on-stage2: #FFFFFF; --stage2-soft: #A9BD8C;
+  --ok: #A9BD8C; --ok-bg: rgba(120,140,93,.28); --bad: #E8958A; --bad-bg: rgba(201,84,66,.24);
+}
+
+/* ---- type */
+body, .btn, input, button, .gate, .gate-st, .stage-chip, #stageCard .sc { font-family: var(--t-sans); }
+.brand, .panel-title, .gate-title, .ov-stage, #options .panel-title { font-family: var(--t-serif); font-weight: 600; letter-spacing: -.01em; }
+.gate-title { line-height: 1.15; }
+
+/* ---- light layout */
+body { background: var(--l-bg); color: var(--l-text); }
+.topbar { background: var(--l-bg); border-bottom: 1px solid var(--l-line); box-shadow: none; }
+.brand, .panel-title { color: var(--l-text); }
+.pill { background: var(--l-sunken); border-color: var(--l-line); }
+.hint { color: var(--l-muted); }
+.container { background: var(--l-bg); }
+.left, .right { background: var(--l-surface); border-color: var(--l-line); box-shadow: none; }
+.meta { color: var(--l-text); }
+.chat-input { background: var(--l-surface); border-color: var(--l-line); border-radius: 16px; }
+.chat-input input::placeholder { color: #9C9A92; }
+.bubble.user { background: var(--l-sunken); color: var(--l-text); }
+.bubble.user .role { color: var(--l-muted); }
+.bubble.assistant { background: var(--l-surface); color: var(--l-text); box-shadow: inset 0 0 0 1px var(--l-line); }
+.bubble.assistant .role { color: var(--accent); }
+.option-card { border-color: var(--l-line); background: var(--l-surface); }
+.option-card:hover { border-color: var(--accent); }
+.option-text { background: var(--l-sunken); }
+.option-text input { font: inherit; width: 100%; border: 0; background: transparent; outline: none; color: var(--l-text); }
+.tag { background: var(--l-sunken); color: var(--accent); }
+.btn { background: var(--l-sunken); color: var(--l-text); border-radius: 12px; }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn.ghost { color: #3D3D3A; border-color: #D1CFC5; }
+.btn.ghost:hover { background: var(--l-sunken); }
+.done { background: var(--l-sunken); border-color: var(--l-line); }
+code { background: var(--l-sunken); }
+table.ab .a, table.ab .b { background: var(--l-sunken); color: var(--l-text); }
+table.ab thead .a span, table.ab thead .b span, table.ab .k { color: var(--l-muted); }
+table.ab .a .btn, table.ab .b .btn { background: var(--accent); color: var(--on-accent); border-radius: 12px; }
+table.ab .a .btn:hover:not(:disabled), table.ab .b .btn:hover:not(:disabled) { background: var(--accent-hover); }
+
+/* ---- stage colours (chips, captions) */
+.stage-chip { font-weight: 700; letter-spacing: .01em; }
+.stage-chip.practice { background: var(--stage1); color: var(--on-stage1); }
+.stage-chip.tour { background: var(--stage2); color: var(--on-stage2); }
+.ov-thumbs figcaption b { color: var(--stage2-soft); }
+.ov-thumbs.one figcaption b { color: var(--stage1); }
+.stage-sub, .gate-step { color: var(--d-muted); }
+
+/* ---- gates (dark) */
+.gate { background: var(--d-bg); color: var(--d-text); }
+.gate-sub, .gate-txt span, .ov-list span, .ov-note, .ov-count { color: var(--d-muted); }
+.ov-sec, .gate-row { background: var(--d-surface); border: 1px solid var(--d-line); }
+.gate-ic { background: var(--d-raised); }
+.gate-st { background: var(--d-raised); color: var(--d-muted); }
+button.gate-st { background: var(--d-text); color: var(--l-text); }
+.gate-row.ok .gate-ic, .gate-row.ok .gate-st { background: var(--ok-bg); color: var(--ok); }
+.gate-row.bad .gate-st { background: var(--bad-bg); color: var(--bad); }
+.gate-go { background: var(--accent); color: var(--on-accent); border-radius: 14px; font-weight: 600; }
+.gate-go:hover:not(:disabled) { background: var(--accent-hover); }
+.ov-thumbs img { border-radius: 10px; background: var(--d-raised); }
+.pr-steps li.pr-now::before { background: var(--d-text); color: var(--l-text); }
+.pr-steps li.pr-done::before { background: var(--ok-bg); color: var(--ok); }
+.pr-result.ok { color: var(--ok); } .pr-result.bad { color: var(--bad); }
+.pr-stage[data-state="done"] .pr-btn { box-shadow: 0 0 0 3px rgba(169,189,140,.6), 0 8px 28px rgba(0,0,0,.38); }
+
+/* ---- video layout overlays */
+body.m, body.m .container, body.m .left { background: #141413; }
+body.m #options { background: var(--d-glass); border: 1px solid var(--d-line); border-radius: 18px; }
+body.m #options .panel-title { color: var(--d-text); }
+body.m table.ab .a, body.m table.ab .b { background: rgba(250,249,245,.07); color: var(--d-text); }
+body.m table.ab thead .a span, body.m table.ab thead .b span, body.m table.ab .k { color: var(--d-muted); }
+body.m table.ab tbody tr + tr .a, body.m table.ab tbody tr + tr .b { box-shadow: inset 0 1px 0 rgba(250,249,245,.06); }
+#options.compact table.ab .a, #options.compact table.ab .b { background: transparent; }
+body.m .chat-input { background: #1F1E1D; border-top-color: var(--d-line); }
+body.m .chat-input input { color: var(--d-text); }
+body.m #limitPanel { background: rgba(38,38,36,.72) !important; }
+#limitPanel .lp-fill { background: var(--stage2-soft); }
+#adminNav #skipBtn, #backBtn { background: rgba(38,38,36,.72); color: var(--d-text); border-color: rgba(250,249,245,.28); font-family: var(--t-sans); }
+#adminNav #skipBtn:hover, #backBtn:hover { background: rgba(38,38,36,.92); }
+body.m #voiceDock .vd-label { background: rgba(38,38,36,.82); }
+#voiceDock[data-state="locked"] .vd-btn { background: var(--stage2); color: #fff; }
+#voiceDock.your-turn .vd-label { background: var(--accent); }
+
+/* practice: the column whose turn it is */
+#options[data-step="A"] table.ab .a, #options[data-step="B"] table.ab .b { box-shadow: inset 3px 0 0 var(--accent-soft), inset -3px 0 0 var(--accent-soft); }
+#options[data-step="A"] table.ab thead .a, #options[data-step="B"] table.ab thead .b { box-shadow: inset 3px 0 0 var(--accent-soft), inset -3px 0 0 var(--accent-soft), inset 0 3px 0 var(--accent-soft); }
+#options[data-step="A"] table.ab tfoot .a, #options[data-step="B"] table.ab tfoot .b { box-shadow: inset 3px 0 0 var(--accent-soft), inset -3px 0 0 var(--accent-soft), inset 0 -3px 0 var(--accent-soft); }
+#options[data-step="A"] table.ab thead .a::after, #options[data-step="B"] table.ab thead .b::after { background: var(--accent-soft); color: #2A130B; font-family: var(--t-sans); }
+@keyframes abPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(217,119,87,.55); } 50% { box-shadow: 0 0 0 9px rgba(217,119,87,0); } }
+.ab-name { font-family: var(--t-serif); font-weight: 600; }
+
+/* ---- start page (name / ID): one centred card on the warm background, in every layout */
+body:has(input[name="rater"]), body.m:has(input[name="rater"]) { background: var(--l-bg); overflow: auto; }
+body:has(input[name="rater"]) .topbar { display: none; }
+.container:has(input[name="rater"]), body.m .container:has(input[name="rater"]) {
+  display: flex; align-items: center; justify-content: center; height: 100vh; height: 100dvh; padding: 20px; background: var(--l-bg); }
+.container:has(input[name="rater"]) .right, body.m .container:has(input[name="rater"]) .right {
+  flex: none; width: min(480px, 100%); height: auto; padding: 32px; background: var(--l-surface); color: var(--l-text);
+  border: 1px solid var(--l-line); border-radius: 20px; box-shadow: 0 8px 30px rgba(20,20,19,.06); display: block; }
+.container:has(input[name="rater"]) .panel-title { display: block; font-size: 34px; margin: 0 0 8px; color: var(--l-text); }
+.start-hint { font-size: 17px; color: var(--l-muted); margin: 0 0 22px; }
+.container:has(input[name="rater"]) .options { display: block; }
+.container:has(input[name="rater"]) .option-card { display: block; border: 0; padding: 0; background: transparent; box-shadow: none; transform: none; }
+.container:has(input[name="rater"]) .option-text { padding: 14px 16px; border-radius: 12px; margin: 0 0 14px; min-height: 0;
+  background: var(--l-surface); box-shadow: inset 0 0 0 1px #D1CFC5; }
+.container:has(input[name="rater"]) .option-text:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+.container:has(input[name="rater"]) .option-text input { font-size: 19px; }
+.container:has(input[name="rater"]) .btn { width: 100%; font-size: 19px; padding: 14px; }
+/* ---- theme-warm fixes */
+body .container:has(input[name="rater"]) .right > .panel-title { display: block !important; font-size: 34px; margin: 0 0 8px !important; color: var(--l-text) !important; }
+body #limitPanel .lp-fill:not([style]) { background: var(--stage2-soft); }
+/* two-column (text) layout: the persona table sits in a narrow column */
+body:not(.m) table.ab { font-size: 18px; }
+body:not(.m) table.ab th, body:not(.m) table.ab td { padding: 8px 12px; }
+body:not(.m) table.ab .k { width: 84px; font-size: 15px; }
+body:not(.m) table.ab thead .a, body:not(.m) table.ab thead .b { font-size: 20px; }
+body:not(.m) table.ab .btn { font-size: 18px; padding: 12px 8px; }
+body:not(.m) #options .panel-title { font-size: 21px; }
+body:not(.m) #options[data-step] table.ab thead th::after { float: none; display: inline-block; margin-left: 8px; vertical-align: middle; }
+/* Stage 1 and Stage 2 share one chip colour (the Stage 1 sand). */
+.stage-chip.tour { background: var(--stage1); color: var(--on-stage1); }
+.ov-thumbs figcaption b { color: var(--stage1); }
+/* Mic check: finished rows ("✓ Allowed", "✓ Ready") use the stage chip colour. */
+.gate-row.ok .gate-st, .gate-row.ok button.gate-st { background: var(--stage1); color: var(--on-stage1); opacity: 1; }
+.gate-row.ok .gate-ic { background: rgba(212,162,127,.22); color: var(--stage1); }
+/* Picture captions: the label (stop number or "Practice") sits in its own small box, apart from the place name. */
+.ov-thumbs figcaption { display: flex; align-items: baseline; gap: 8px; }
+.ov-thumbs figcaption b { flex: none; margin: 0; padding: 1px 7px; border-radius: 6px; font-weight: 700;
+  background: rgba(212,162,127,.18); color: var(--stage1); }
+/* No green left: Mimi-is-talking button is neutral grey (not pressable), time bar uses the Stage 1 tan (set in app.js). */
+#voiceDock[data-state="locked"] .vd-btn { background: #5E5D59; color: var(--d-text); }
+body #limitPanel .lp-fill:not([style]) { background: var(--stage1); }
+#voiceDock[data-state="thinking"] .vd-ring, #voiceDock[data-state="connecting"] .vd-ring { border-top-color: var(--stage1); }
+/* Mimi speaking and interruptible: Stage 1 tan (tappable); locked stays grey (not tappable). */
+#voiceDock[data-state="speaking"] .vd-btn { background: var(--stage1); color: var(--on-stage1); }
+/* Stage 2 card without pictures: one section, the four steps in one vertical list (same as the Chill card). */
+#gateStage2 .ov-grid.s2, #gateChill .ov-grid.p1 { grid-template-columns: minmax(0, 1fr); }
+#gateStage2, #gateChill { width: min(760px, 100%); }
+/* "Your turn" cue: the ring keeps pulsing until the visitor taps (the button nudge still runs 3 times). */
+#voiceDock.your-turn .vd-ring { animation-iteration-count: infinite; }
+/* Persona box open: the talk button is dimmed and has no label (the visitor answers in the box). */
+#voiceDock[data-state="waiting"] .vd-btn { background: #5E5D59; color: var(--d-muted); opacity: .55; box-shadow: none; cursor: default; }
+#voiceDock .vd-label:empty { display: none; }
+/* The phone layout's label rule outranked the "Your turn" colour, so the cue label stayed dark there. */
+body.m #voiceDock.your-turn .vd-label, #voiceDock.your-turn .vd-label { background: var(--accent); color: var(--on-accent); }

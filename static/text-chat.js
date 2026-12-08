@@ -19,6 +19,7 @@ class TextChat {
     this.debug = !!cb.debug;
     this._instructions = "";
     this._aborter = null;         // lets cancelResponse() abort an in-flight /chat reply
+    this._auto = true;            // false during arrival / A-B: the visitor's turn gets no chat reply
   }
 
   async connect({ instructions = "", greet = false, greetText = "" } = {}) {
@@ -34,8 +35,11 @@ class TextChat {
   async submitUserText(text) {
     text = (text || "").trim();
     if (!text) return;
+    // Same rule as voice: at arrival the visitor's turn only triggers the A/B line, not a chat reply
+    // (otherwise a second robot message appeared after the A/B line).
+    const auto = this._auto;
     if (this.cb.onUserText) this.cb.onUserText(text);  // app handles the flow (push, check_proceed, ...)
-    await this._reply();                                // Mimi's reply (like the realtime model auto-responding)
+    if (auto) await this._reply();                                // Mimi's reply (like the realtime model auto-responding)
   }
 
   async _reply(extra) {
@@ -67,9 +71,10 @@ class TextChat {
 
   // ---- same interface as the voice driver (text-mode equivalents / no-ops) ----
   cancelResponse() { if (this._aborter) { try { this._aborter.abort(); } catch (_) {} this._aborter = null; } this.cb.onPending && this.cb.onPending(false); }
+  interrupt() { this.cancelResponse(); }
   setInstructions(text) { this._instructions = text || ""; }   // used as the system prompt for the next /chat
   setMuted() {}                                          // no audio in text mode
-  setAutoRespond() {}                                    // voice-only (server-VAD toggle); no-op in text
+  setAutoRespond(on) { this._auto = !!on; }
   setMicEnabled(on) { if (this.cb.inputEl) this.cb.inputEl.disabled = !on; }  // disable typing during A/B
   speak() { return Promise.resolve(); }                 // chosen A/B line is already shown as a bubble
   /** Generate a reply under a GIVEN full instruction (not the stored phase instruction). */
@@ -78,10 +83,16 @@ class TextChat {
     this._aborter = new AbortController();
     const signal = this._aborter.signal;
     const messages = (this.cb.getMessages ? this.cb.getMessages() : []).map((m) => ({ role: m.role, text: m.text }));
+    // The one-off instruction is ALSO sent as the last message. Placed only at the top (system prompt), the chat
+    // model keeps answering the last line of the conversation instead — e.g. after Skip, when the visitor never
+    // replied to the previous question, the transition line named the wrong stop.
+    const at = instruction.indexOf("RIGHT NOW:");
+    const directive = "Your next line must follow this instruction, whatever the last message above was. " +
+      "Do not answer or continue the earlier messages. " + (at >= 0 ? instruction.slice(at) : instruction);
     this.cb.onPending && this.cb.onPending(true);
     try {
       const d = await fetch("/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal,
-        body: JSON.stringify({ messages, instruction }) }).then((r) => r.json());
+        body: JSON.stringify({ messages, instruction, directive }) }).then((r) => r.json());
       if (signal.aborted) return;
       this._aborter = null;
       if (d && d.ok && d.assistant && this.cb.onAssistantText) this.cb.onAssistantText(d.assistant);

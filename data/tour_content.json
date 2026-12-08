@@ -1,45 +1,81 @@
 {
-  "sequence": ["chill", "staircase", "neha", "sehoon", "mocap", "jennifer", "midtown"],
+  "sequence": [
+    "chill",
+    "shuffleboard",
+    "staircase",
+    "kitchen",
+    "bo",
+    "sehoon",
+    "mocap",
+    "gtri",
+    "midtown"
+  ],
+  "practice": [
+    "chill"
+  ],
+  "farewell_video": "v2_farewell",
   "stops": {
     "chill": {
       "name": "Chill Space",
-      "ff": "This is the student relaxation area with a shuffleboard and comfortable seating where students can rest.",
-      "as": "Honestly, it lives up to the name. When deadlines pile up, people just come here to chill out, sink into the comfy seats, or play a quick round of shuffleboard. The joke is that the board has helped way more with stress than it has ever settled a real game."
+      "video": "v2_chill_space",
+      "a": "This is the Chill Space. It is a student lounge with sofas and seating for breaks. Any other questions about this spot, or shall we move on?",
+      "b": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name. Anything you're curious about here, or should we keep going?"
+    },
+    "shuffleboard": {
+      "name": "Shuffleboard Table",
+      "video": "v2_shuffle_board",
+      "probe": "how they clear their head for a few minutes in the middle of work or study — fit it to the occupation or student status they told you earlier (e.g., 'When you're deep in work, how do you take a quick break?').",
+      "a": "This is the shuffleboard table. Players slide weighted pucks down the board, and the score depends on where each puck stops. Any other questions about this spot, or shall we move on?",
+      "b": "Have you ever played shuffleboard? You grab one of these weighted pucks, slide it down the board, and wherever it stops, that's your score. Around here it's the unofficial stress relief: people play a quick round to take a break. It sounds easy and really isn't, so honestly, almost nobody finishes a full game. Anything you want to ask, or shall we head on?"
     },
     "staircase": {
       "name": "Spiral Staircase",
-      "ff": "This is the world's tallest spiral staircase: a 17-story spiral that links floors 5 through 21 through CODA's 'Collaborative Core,' with daylight pouring in and the views opening up the higher you climb.",
-      "as": "It's not just there to look cool. The whole 'Collaborative Core' around it was built so people from different teams actually run into each other on the stairs, instead of staying stuck in their own offices, so a quick walk up often turns into a chat and a new idea. That's really the point of it, even more than being the tallest one in the world."
+      "video": "v2_spiral_staircase",
+      "probe": "the CODA building itself: what they think of the building and what stands out to them \u2014 fit it to whether they said this is their first visit. Do NOT tell them any facts about the building and do NOT mention the staircase while walking; only ask for their impression (e.g., 'So what do you think of this building so far? Anything that stands out to you?').",
+      "a": "This is the spiral staircase. It is the world's tallest: 17 stories, from floor 5 to floor 21. Any other questions about this spot, or shall we move on?",
+      "b": "Go ahead, look up, and then look down. This is CODA's world record: you're standing on the tallest spiral staircase in the world, seventeen stories winding from the 5th floor all the way to the 21st. And here's the part I love: it was built so people from different teams would bump into each other on the stairs, so a quick climb often turns into a chat and a new idea. And don't worry, I won't make you climb all seventeen. Anything else you'd like to know, or should we move on?"
     },
-    "neha": {
-      "name": "Professor Neha's Lab",
-      "probe": "explore whether they use AI assistants or think tech can help people in healthcare/daily life (e.g., 'Do you use AI assistants like ChatGPT much? Think they could really help people, say in healthcare?').",
-      "ff": "This is Professor Neha Kumar's lab. She is an Associate Professor of Interactive Computing who studies human-centered computing and 'infrastructures of care': how technology can support global health, and the caregivers and communities who hold care together, especially in the Global South.",
-      "as": "A lot of this lab's work happens in people's homes and clinics, not at a desk. Studying Indian families caring for a relative with diabetes, they found the real caregiving happened at the dinner table, with families bending the doctor's advice to fit their own cooking. So they design for real home life, not just what works in a clinic."
+    "kitchen": {
+      "name": "Shared Kitchen",
+      "video": "v2_kitchen",
+      "probe": "how they usually grab a quick meal while working or studying on campus or at work, and where they go most often. React to the specific place or menu they mention (e.g., 'When you're busy on campus, how do you usually handle lunch? Any go-to spot?').",
+      "a": "This is the shared kitchen for this floor. It has a fridge, microwaves, a sink, and a coffee machine. Any other questions about this spot, or shall we move on?",
+      "b": "Remember what we said about grabbing a quick bite? This is how people on this floor do it: our shared kitchen, with a fridge, microwaves, a sink, and a coffee machine. Open that fridge and it's packed with late-night snacks from grad students pulling all-nighters. The coffee machine works even harder than they do. Any questions about this spot, or shall we keep walking?"
+    },
+    "bo": {
+      "name": "Professor Bo Zhu's Lab",
+      "video": "v2_bo_zhu",
+      "probe": "their favorite movie that leans on computer graphics, animation, or visual effects, and what they liked about how it looked (e.g., 'Do you have a favorite movie with amazing computer graphics or animation?').",
+      "a": "This is Professor Bo Zhu's lab. It works on computer graphics and physics simulation and has six Ph.D. students. It simulates how water and smoke move. Any other questions about this spot, or shall we move on?",
+      "b": "You know how real the water and smoke look in animated movies these days? This is one of the places that makes it happen: Professor Bo Zhu's lab, where six Ph.D. students work on computer graphics and physics simulation, which basically means teaching a computer how water and smoke really move. They've made a soap bubble pop and a water drop slide down a spider web, all on a computer, and it looks so real you'd think someone filmed it. Not a single drop of real water! Anything you'd like to ask, or shall we move on?"
     },
     "sehoon": {
-      "name": "Professor Sehoon's Lab",
-      "probe": "explore how into robots they are and what they think of robots that learn to move on their own (e.g., 'Are you into robots at all? What do you think about ones that learn to move by themselves?').",
-      "ff": "This is Professor Sehoon Ha's lab, focusing on robotics and reinforcement learning, with over 10 graduate students, and it is my home lab. With Professor Kim, he is also on a five-year project to make a humanoid hospital robot dependable in the real world, training it in simulation so it holds up in the chaos of a busy ward.",
-      "as": "This is my home lab, so I'm a little biased, but I'm proud of it! Professor Ha just got tenure, and you can really feel that energy in the team's robotics and reinforcement-learning work, like teaching robots to handle the messy, unpredictable real world. With over ten grad students, there's almost always something new being trained down the hall."
+      "name": "Professor Sehoon Ha's Lab",
+      "video": "v2_sehoon_ha",
+      "probe": "how into robots they are and what they think of robots that learn to move on their own (e.g., 'Are you into robots at all? What do you think about ones that learn to move by themselves?').",
+      "a": "This is Professor Sehoon Ha's lab. It works on robotics and reinforcement learning and has over 10 graduate students. Robots here are trained in simulation first. It builds humanoid robots with industry partners. Any other questions about this spot, or shall we move on?",
+      "b": "Okay, I've been waiting for this one! It's Professor Sehoon Ha's lab, where more than ten grad students work on robotics and reinforcement learning, which basically means robots learn by trying, in simulation first. Right now the team is building humanoid robots together with Samsung, Amazon, and hospitals in Korea. I was born in this lab, so forgive me if I sound a little too proud of it. Anything you'd like to ask, or shall we move on?"
     },
     "mocap": {
       "name": "Motion Capture Lab",
-      "probe": "explore whether they find motion capture interesting — turning human movement into data for games/film/robots (e.g., 'Ever notice motion capture in movies or games? Kinda cool how movement becomes data, right?').",
-      "ff": "This is the motion capture lab used by Professor Ha's team. It captures human movement data for robotics and animation research. Various robots will arrive this summer.",
-      "as": "For a robot like me, this place is basically home: it's where the team brings new robots to life, and more are coming this summer. The motion-capture rig is so precise it once caught a student's goofy warm-up stretch frame by frame, and that clip is still a bit of a lab legend. Honestly, it's kind of surreal to stand where they study how things like me move."
+      "video": "v2_mocap",
+      "probe": "whether they have ever seen a real robot in person, other than you, and what kind it was or where they saw it (e.g., 'Other than me, have you ever seen a real robot up close? What kind was it?').",
+      "a": "This is the motion capture lab. Policies trained in simulation are deployed here on real humanoid robots, the G1 and Sprout. It is set up as a mock home. Any other questions about this spot, or shall we move on?",
+      "b": "Speaking of real robots, here's where you can see them up close! This is our motion capture lab, set up like a home, with a bed, a sink, a stove, shelves, and a sofa, where what a robot learned in simulation gets tried on real humanoids like the G1 and Sprout. With this many humanoids in one room, it's the most popular photo spot for visitors. The robots fall and break a lot, though, so the team hooks them up to safety gear first. Honestly, they're great at taking photos and not so great at standing up. Any questions about this place, or should we keep going?"
     },
-    "jennifer": {
-      "name": "Professor Jennifer's Lab",
-      "probe": "explore what they think about robots interacting with people, like helping in hospitals (e.g., 'What do you think about robots helping out in hospitals or working alongside people?').",
-      "ff": "This is Professor Jennifer Kim's lab. She is an Assistant Professor of Interactive Computing working on human-computer and human-robot interaction. With Professor Ha, her team won a five-year, roughly $7 million grant to build a humanoid medical-assistant robot for hospitals in South Korea; her focus is the natural-language and interaction design that makes the robot feel human-centered.",
-      "as": "Here's the part I love: before building anything, the team actually went and talked to nurses at three hospitals in South Korea. The robot's whole job list, from guiding patients to helping with doctor-patient chats to even just fetching water, came straight from what those overworked nurses said would really help. So it's built around real hospital life, not just what looks cool in a demo."
+    "gtri": {
+      "name": "GTRI Office",
+      "video": "v2_gtri",
+      "probe": "what they think a university is for: whether they see research as an important part of a university, not only teaching (e.g., 'Do you think universities matter for research too, not just for teaching?').",
+      "a": "This is a GTRI office. GTRI is the Georgia Tech Research Institute, Georgia Tech's applied research arm. Only part of its administrative staff works here, providing research support to Georgia Tech labs. Across the whole institute it has over 2,900 employees. Any other questions about this spot, or shall we move on?",
+      "b": "Since we were just talking about research, meet the people who quietly keep it all going. This is an office of GTRI, the Georgia Tech Research Institute. It's the applied research side of Georgia Tech, and the staff sitting here handle the support work for labs like the ones we just visited. They're only a small part of it: across the whole institute there are more than 2,900 people. Fun fact: GTRI once built a robot that takes the bones out of chicken. So they do all the work, and robots like me take the credit. Anything else you want to know, or shall we head to our last stop?"
     },
     "midtown": {
       "name": "Midtown View",
-      "probe": "explore whether they like exploring the city, good food spots, or skyline views (e.g., 'Do you like exploring the city or hunting down good food spots around here?').",
-      "ff": "This viewpoint overlooks Midtown Atlanta, including the Google campus and Georgia Tech's main campus. The central location provides many dining options nearby.",
-      "as": "On a clear day, this window kind of does half my job for me. People love spotting the Google campus, Georgia Tech's main campus, or a building they recognize, and it usually turns into a friendly debate about where to grab lunch in Tech Square. It's a nice last stop, honestly: you can see the whole neighborhood all this work is part of, right from here."
+      "video": "v2_midtown",
+      "probe": "tell them CODA sits right in the middle of Midtown Atlanta and ask whether they knew that, whether they have spent time in Midtown, and what they like most there (e.g., 'Did you know this building is right in the heart of Midtown Atlanta? Have you been around Midtown much?').",
+      "a": "This is the Midtown view. CODA has floor-to-ceiling windows that look over Midtown Atlanta. Georgia Tech's main campus is visible, and big tech company campuses are nearby. Do you have any other questions about this spot?",
+      "b": "Come a little closer to the window, because this is my favorite part. These floor-to-ceiling windows are what CODA likes to show off: that's Midtown Atlanta right out there, and over that way is Georgia Tech's main campus. You can't see them from this floor, but Google and Microsoft both have big campuses around here too. At sunset and at night the whole skyline lights up, and people on this floor stop working just to look. The only problem is that nobody listens to the tour guide once they see this view. Is there anything else you'd like to ask before we wrap up?"
     }
   }
 }

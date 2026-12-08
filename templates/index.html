@@ -4,6 +4,9 @@
   <meta charset="utf-8" />
   <title>Mimi — CODA Building Tour</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
@@ -12,8 +15,11 @@
     // desktop share the same full-screen video UI, start gate and push-to-talk button).
     // ?mobile=0 brings back the old two-column desktop layout with the chat log.
     (function () {
-      var q = new URLSearchParams(location.search).get("mobile");
-      if (q !== "0") document.body.classList.add("m");
+      var sp = new URLSearchParams(location.search), q = sp.get("mobile");
+      // Text mode needs the chat log (Mimi's lines are text only), so it uses the two-column layout
+      // unless ?mobile=1 is given.
+      var text = sp.get("input") === "text";
+      if (q === "1" || (q !== "0" && !text)) document.body.classList.add("m");
     })();
   </script>
   <header class="topbar">
@@ -32,7 +38,8 @@
   <main class="container">
     {% if start %}
       <section class="right">
-        <div class="panel-title">Start</div>
+        <div class="panel-title">CODA Building Tour</div>
+        <div class="start-hint">Enter your name or participant ID to begin.</div>
         <form method="GET" action="{{ url_for('index') }}" class="options">
           <div class="option-card">
             <div class="option-text">
@@ -56,7 +63,7 @@
         </div>
         <div class="meta"><div id="progress"><b>Tour progress:</b> ready (0/7)</div></div>
         <div style="margin-top:8px;">
-          <button id="skipBtn" class="btn ghost" type="button" style="padding:8px 16px;">⏭ Skip to next stop</button>
+          <button id="skipBtn" class="btn ghost" type="button" style="padding:8px 16px;">⏭ Skip</button>
         </div>
         <div id="deployBadge"
              style="display:none;align-items:center;gap:6px;padding:8px 12px;background:#f0faf0;border-radius:6px;margin-top:8px;font-size:13px;flex-wrap:wrap;"></div>
@@ -73,19 +80,24 @@
         </div>
 
         <div id="options" style="display:none;">
-          <div class="panel-title" style="margin-top:10px;">Which guide would you like to hear about this stop from?</div>
-          <div class="options">
-            <div class="option-card">
-              <div class="option-header"><span>A · Functional guide</span></div>
-              <div class="option-text">Gives a clear, factual explanation — just the key facts, to the point.</div>
-              <button class="btn primary" data-choice="A" type="button">Choose A</button>
-            </div>
-            <div class="option-card">
-              <div class="option-header"><span>B · Social guide</span></div>
-              <div class="option-text">Tells it like a story — warm and social, with a behind-the-scenes touch.</div>
-              <button class="btn primary" data-choice="B" type="button">Choose B</button>
-            </div>
-          </div>
+          <div class="panel-title" style="margin-top:10px;">Choose the robot's persona for this stop</div>
+          <table class="ab">
+            <thead>
+              <tr><th class="k"></th><th class="a"><i class="ab-badge">A</i><b class="ab-name">Functional</b></th><th class="sp"></th><th class="b"><i class="ab-badge">B</i><b class="ab-name">Social</b></th></tr>
+            </thead>
+            <tbody>
+              <tr><td class="k">Length</td><td class="a">Short</td><td class="sp"></td><td class="b">Longer</td></tr>
+              <tr><td class="k">Content</td><td class="a">Key facts only</td><td class="sp"></td><td class="b">Facts plus a story</td></tr>
+              <tr><td class="k">Tone</td><td class="a">Plain and direct</td><td class="sp"></td><td class="b">Warm and chatty</td></tr>
+              <tr><td class="k">Humor</td><td class="a">None</td><td class="sp"></td><td class="b">A light joke</td></tr>
+            </tbody>
+            <tfoot>
+              <tr><td class="k"></td>
+                <td class="a"><button class="btn primary" data-choice="A" type="button">Choose A</button></td>
+                <td class="sp"></td>
+                <td class="b"><button class="btn primary" data-choice="B" type="button">Choose B</button></td></tr>
+            </tfoot>
+          </table>
         </div>
 
         <div id="exitArea" style="display:none;margin-top:14px;text-align:center;">
@@ -99,12 +111,68 @@
   {% if not start %}
   <!-- Phones only (shown by app.js): pre-start check (mic + landscape), and a rotate-back cover -->
   <div id="startGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <!-- Overview (first screen, all layouts): the two stages of the session, with a picture of every stop.
+         The pictures and names are filled in by app.js from /tour_content. -->
+    <div class="gate-card ov brief" id="gateOverview" style="display:none">
+      <!-- First screen: only the outline of the two stages. The details come right before each part. -->
+      <div class="gate-title">How this session works</div>
+      <div class="ov-grid p2">
+        <section class="ov-sec" id="ovSec1">
+          <div class="ov-head"><span class="stage-chip practice">Stage 1</span><b class="ov-stage">Practice session</b></div>
+          <ol class="ov-list">
+            <li id="ovMic"><b>Talk button</b></li>
+            <li><b>Robot personas</b></li>
+          </ol>
+        </section>
+        <section class="ov-sec">
+          <div class="ov-head"><span class="stage-chip tour">Stage 2</span><b class="ov-stage">Main tour</b><span class="ov-count" id="ovCount"></span></div>
+        </section>
+      </div>
+      <button type="button" class="gate-go" id="ovGo">Next</button>
+    </div>
+
+    <!-- Shown right before the Chill Space practice: how the walk and the arrival work in practice. -->
+    <div class="gate-card ov" id="gateChill" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Stage 1</span><span class="stage-sub" id="chillStep">Practice</span></div>
+      <div class="gate-title">Robot persona practice</div>
+      <div class="ov-grid p1">
+        <section class="ov-sec">
+          <div class="ov-note">The practice at Chill Space goes in this order.</div>
+          <ol class="ov-list">
+            <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
+            <li><b>Listen</b><span>When you arrive, the robot describes the spot twice: as persona A, then as persona B.</span></li>
+            <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
+          </ol>
+        </section>
+
+      </div>
+      <button type="button" class="gate-go" id="chillGo">Start practice</button>
+    </div>
+
+    <!-- Shown right before the first main-tour stop: what happens at every stop, in order. -->
+    <div class="gate-card ov" id="gateStage2" style="display:none">
+      <div class="stage-head"><span class="stage-chip tour">Stage 2</span><span class="stage-sub" id="s2Count"></span></div>
+      <div class="gate-title">Main tour</div>
+      <div class="ov-grid s2">
+        <section class="ov-sec">
+          <div class="ov-note">Every stop goes in this order.</div>
+          <ol class="ov-list">
+            <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
+            <li><b>Choose</b><span>When you arrive, choose which robot persona you want as your tour guide: A or B.</span></li>
+            <li><b>Listen</b><span>The robot describes the spot as that persona.</span></li>
+            <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
+          </ol>
+        </section>
+      </div>
+      <button type="button" class="gate-go" id="s2Go">Start main tour</button>
+    </div>
+
     <div class="gate-card wide" id="gateCheck">
       <div>
-        <div class="gate-step" id="gateStep1">Step 1 of 2 · Check</div>
+        <div class="gate-step" id="gateStep1">Check</div>
         <div class="gate-title" id="gateTitle">Before we start</div>
-        <div class="gate-sub">Mimi will guide you around the CODA building by voice.
-          Allow the microphone and use the screen in landscape (sideways).</div>
+        <div class="gate-sub">Mimi will guide you around the 6th floor of the CODA building by voice.
+          Please allow microphone access and turn your screen sideways (landscape).</div>
       </div>
       <div>
         <div class="gate-list">
@@ -126,8 +194,8 @@
     <!-- Step 2 (voice mode): practice the talk button before the tour. Runs locally — nothing is sent. -->
     <div class="gate-card wide" id="gatePractice" style="display:none">
       <div>
-        <div class="gate-step">Step 2 of 2 · Practice</div>
-        <div class="gate-title">Practice talking to Mimi</div>
+        <div class="stage-head"><span class="stage-chip practice">Stage 1</span><span class="stage-sub">Practice 1 of 2</span></div>
+        <div class="gate-title">Talk button practice</div>
         <ol class="pr-steps" id="prSteps">
           <li id="prS1"><span><b>Tap</b> the mic button</span></li>
           <li id="prS2"><span><b>Say</b> “Hi Mimi, I'm ready for the tour!”</span></li>

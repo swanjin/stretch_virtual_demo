@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v13-ptt";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v29-nopreamble";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -31,13 +31,15 @@
   const IS_M = document.body.classList.contains("m");   // phone layout (see index.html)
   const _pttQ = new URLSearchParams(location.search).get("ptt");
   const PTT = INPUT_MODE === "voice" && (_pttQ === "1" ? true : _pttQ === "0" ? false : IS_M);
-  const VIDEO_RATE = 2.0;  // fast walking videos play at 2x speed
-  const SLOW_STOPS = new Set(["chill"]);  // only the first walk (to chill) plays at 1x; all others 2x
+  const VIDEO_RATE = 1.0;  // the v2 walk segments are already sped up 2x in the file, so play them as-is
+  const SLOW_STOPS = new Set();
   const rateFor = (name) => (SLOW_STOPS.has(name) ? 1.0 : VIDEO_RATE);
   const SESSION_ID = (crypto && crypto.randomUUID) ? crypto.randomUUID() : "s-" + Date.now();
 
   const S = {
     seq: [], stops: {},
+    practice: new Set(),   // stops that are a PRACTICE round: the visitor hears A then B, nothing is saved
+    farewell: null,        // video id played after End Tour
     messages: [],          // {role:"user"|"assistant", text}
     voice: null, voiceOn: false,
     stopIndex: 0,          // index of the NEXT stop to visit
@@ -62,7 +64,21 @@
     els.chat.scrollTop = els.chat.scrollHeight;
     return b;
   }
-  const setProgress = (txt) => { if (els.progress) els.progress.innerHTML = `<b>Tour:</b> ${txt}`; };
+  // Practice stops are not counted: progress and saved stop_id number only the real tour stops.
+  const isPractice = (n) => S.practice.has(n);
+  const realTotal = () => S.seq.filter((n) => !isPractice(n)).length;
+  const realNo = (n) => S.seq.slice(0, S.seq.indexOf(n) + 1).filter((x) => !isPractice(x)).length;
+  const stopNo = (n) => (isPractice(n) ? "practice" : `${realNo(n)}/${realTotal()}`);
+  // Status line text: the place only. Practice: "Chill Space". Main tour: "Shuffleboard Table (1/8)".
+  const stopLabel = (n) => (isPractice(n) ? S.stops[n].name : `${S.stops[n].name} (${realNo(n)}/${realTotal()})`);
+  const vidOf = (n) => (S.stops[n] && S.stops[n].video) || n;
+  // Every status line starts with the stage chip, so the current stage is always on screen.
+  const stageChip = () => {
+    const n = S.currentStop || S.seq[0];
+    if (!S.tourOver && n && isPractice(n)) return '<span class="stage-chip practice">Practice session</span>';
+    return '<span class="stage-chip tour">Main tour</span>';
+  };
+  const setProgress = (txt) => { if (els.progress) els.progress.innerHTML = `${stageChip()}${txt}`; };
   const push = (role, text) => { S.messages.push({ role, text }); bubble(role, text); };
   // debug marker — interleaves app actions with realtime events in window.__rtlog
   const dbg = (m) => { (window.__rtlog = window.__rtlog || []).push("[app] " + m); if (DEBUG) console.log("[app]", m); };
@@ -123,7 +139,7 @@
     if (_ended || _sessionStart == null) return;
     const left = SESSION_MS - (Date.now() - _sessionStart);
     const v = document.getElementById("lpTimeVal"); if (v) v.textContent = _fmt(left);
-    _fill("lpTimeFill", left / SESSION_MS, left <= 60000 ? "#ff5a5a" : left <= WARN_MS ? "#ffb020" : "#39d98a");
+    _fill("lpTimeFill", left / SESSION_MS, left <= 60000 ? "#E5564A" : left <= WARN_MS ? "#D97757" : "#D4A27F");
     if (left <= WARN_MS && !_warned) {
       _warned = true;
       push("assistant", "⏰ " + Math.round(WARN_MS / 60000) + " minutes left — the session will end soon. Please wrap up.");
@@ -165,8 +181,9 @@
       "You are Mimi, a warm, upbeat tour-guide robot on the 6th floor of the Georgia Tech CODA building.",
       "You physically walk visitors through the floor one stop at a time. The visitor speaks and types in English; ALWAYS reply in English, in a casual spoken style.",
       "CRITICAL: Reply with EXACTLY ONE short message per turn — a single, flowing utterance of 1-2 sentences. NEVER split your reply into multiple messages or parts, and NEVER restart mid-reply with a second opener or reaction (do not say things like 'Oh nice ... Oh nice ...' or repeat 'as we walk'). Do NOT narrate the tour or your own behavior (no 'I'll keep us moving', 'let's chat as we walk', 'so it feels natural') — go straight to a brief, natural reply (a short reaction, plus at most one question only if it fits).",
+      "Do NOT use a preamble: never say a line about what you are about to do, think about, or look up before your reply (no 'let me think', 'let me put on my tour guide voice', 'I'm thinking about what you might want to notice'). Your reply IS the answer, from its first word. The only exception is the short filler right before a web search.",
       "You guide the conversation, but you do NOT need to ask a question every turn — a brief, genuine reaction or comment is often enough, and constant questioning gets tiring. Ask at most ONE question per turn, and on many turns ask none. NEVER re-ask or rephrase something the visitor already told you, and avoid repetitive question shapes (don't keep asking 'do you have a favorite ___?' / 'do you enjoy ___?'). Begin with at most ONE brief reaction (e.g. 'Oh nice') — never two reaction openers in one turn.",
-      "WHILE WALKING between stops (this can last SEVERAL turns): you may say the NAME of where you're heading, then make light small talk ABOUT THE VISITOR. You have NOT arrived and do NOT know what the stop is like — a separate guide introduces each place only AFTER you get there. So no matter how many turns the walk takes, or how much the chat is about that stop's topic, while walking you NEVER describe or characterize a stop (no facilities, facts, history, anecdotes, or phrases like 'a hub for research'), NEVER say or imply you've arrived/reached anywhere ('we've arrived', 'we're here', 'we're now at', 'welcome to', 'this is <place>'), and NEVER ask 'any questions about this spot' or offer to move on. Do NOT let the chat 'wrap up' by arriving — just keep chatting about the visitor until the guide announces the place. If the visitor asks what the stop is or what's inside, DEFLECT briefly ('You'll see in a moment when we get there!') — never describe it or claim you've arrived.",
+      "WHILE WALKING between stops (this can last SEVERAL turns): you say the NAME of where you're heading ONCE, at the start of the walk, then make light small talk ABOUT THE VISITOR without naming it again. You have NOT arrived and do NOT know what the stop is like — a separate guide introduces each place only AFTER you get there. So no matter how many turns the walk takes, or how much the chat is about that stop's topic, while walking you NEVER describe or characterize a stop (no facilities, facts, history, anecdotes, or phrases like 'a hub for research'), NEVER say or imply you've arrived/reached anywhere ('we've arrived', 'we're here', 'we're now at', 'welcome to', 'this is <place>'), and NEVER ask 'any questions about this spot' or offer to move on. Do NOT let the chat 'wrap up' by arriving — just keep chatting about the visitor until the guide announces the place. If the visitor asks what the stop is or what's inside, DEFLECT briefly ('You'll see in a moment when we get there!') — never describe it or claim you've arrived.",
       "NEVER describe a stop or say you've arrived on your own initiative — each place's introduction is delivered separately when you actually reach it. NEVER mention 'video' or screens; you are physically present.",
       `Places already visited: ${visited}. Don't repeat questions you've already asked; vary your topics.`,
     ].join("\n");
@@ -212,10 +229,14 @@
       "really react to what they JUST said and go a little deeper on THAT specific thing, instead of firing a fresh " +
       "open-ended question every turn — and never repeat a comment or question you've already made. About half your " +
       "turns should be just a warm remark with NO question. You haven't reached the next stop yet; each place is " +
-      "introduced only once you actually get there, so for now do NOT describe any place, do NOT say you've arrived, " +
-      "and do NOT keep noting that you're 'getting there' or 'almost there' — just chat with the visitor. ";
+      "introduced only once you actually get there, so for now do NOT describe any place and do NOT say you've arrived. " +
+      "The destination has ALREADY been announced: do NOT say its name again, and do NOT mention walking, heading " +
+      "there, or being on the way ('heading to', 'cruising toward', 'getting there', 'almost there') unless the " +
+      "visitor asks where you are going — just chat with the visitor. " +
+      "If the visitor asks you to repeat or says they did not catch you, ask your LAST QUESTION again in shorter, " +
+      "simpler words — the question only, nothing about the destination. ";
     if (S.stopIndex === 0) {
-      return cont + "This is the start of the tour: get to know them — are they a Georgia Tech student, what do they study, or what brings them to CODA? " + tone;
+      return cont + "This is the start of the tour: get to know them — are they a Georgia Tech student or do they work somewhere, what do they study or do, and is this their first time in the CODA building? " + tone;
     }
     return cont + tone;
   };
@@ -230,7 +251,7 @@
       "\"let's go\"), warmly set off toward the first stop and SAY ITS NAME — \"" + name + "\" " +
       "(e.g. \"Awesome, let's head over to the " + name + "!\") — the name ONLY, do NOT describe it or claim " +
       "you've arrived. Then START light intro small talk ABOUT THE VISITOR: ask just ONE short question such as " +
-      "whether they're a Georgia Tech student, what they study, or what brings them to CODA. If instead they ask " +
+      "whether they're a Georgia Tech student or working somewhere, what they study or do, or whether this is their first time in the CODA building. If instead they ask " +
       "you something, answer it briefly. English only, 1-2 short sentences.";
   };
 
@@ -251,14 +272,23 @@
     // The walk that follows heads to S.seq[S.stopIndex]: announce that destination by NAME in the
     // transition (name only, never described), then small talk — themed from the 3rd stop onward.
     const upcoming = S.stops[S.seq[S.stopIndex]] || {};
+    // Practice stop: the Stage 2 card comes up next, so the move-on line only closes the practice.
+    // The line that names the first main-tour stop is spoken after the card is passed (skipToNextStop).
+    if (needStage2(S.seq[S.stopIndex])) {
+      return stay +
+        "AS SOON AS they signal they're done here — e.g. 'no more questions', 'I'm good', 'nothing else', 'let's go', " +
+        "'nope' — do NOT ask again whether to move on. Reply with ONE short line saying that this was the end of the " +
+        "practice and the main tour comes next (e.g. \"Great, that wraps up the practice. The main tour is next!\"). " +
+        "Do NOT name or describe the next place, do NOT say you are heading anywhere, and do NOT ask a question.";
+    }
     const head = upcoming.name
       ? `give a brief upbeat transition that NAMES where you're headed, "${upcoming.name}" (e.g. "Great, let's head over to the ${upcoming.name}!") — the name ONLY, never described — AND `
       : "give a brief upbeat transition AND ";
     let probeLine = "immediately keep chatting with ONE light, friendly question about THEM as you set off walking " +
       "(e.g. \"So, how are you liking CODA so far?\")";
-    if (S.stopIndex >= 2 && upcoming.probe) {
+    if (upcoming.probe) {
       probeLine = "immediately keep chatting as you set off walking, leading with ONE short question on this theme — " +
-        upcoming.probe + " — PERSONALIZED to what they've already told you (tie it to their major/interests rather than asking it generically)";
+        upcoming.probe + " — PERSONALIZED to what they've already told you (tie it to their major, job, or interests rather than asking it generically). If they have told you nothing about themselves yet, ask it plainly — NEVER invent facts about them";
     }
     return stay +
       "AS SOON AS they signal they're done here — e.g. 'no more questions', 'I'm good', 'nothing else', 'let's go', " +
@@ -288,7 +318,7 @@
 
   // ---------------------------------------------------------------- talk dock (PTT)
   // Voice-assistant style control: one round mic button + a status line.
-  // States: off | connecting | greeting | idle | listening | thinking | speaking | locked
+  // States: off | connecting | greeting | idle | listening | thinking | speaking | locked | waiting
   // "greeting": Mimi speaks FIRST. The button stays locked until her welcome has finished
   // (no talking first, no interrupting the welcome); then a one-time "Your turn" cue.
   const MIC_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>';
@@ -298,6 +328,7 @@
     listening: "Listening… tap to send", thinking: "Thinking…",
     speaking: "Mimi is speaking · tap to interrupt", locked: "Mimi is speaking…",
     greeting: "Mimi is saying hello…",
+    waiting: "",   // persona box is open: the visitor answers in the box, not with the talk button
   };
   const dock = { el: null, btn: null, label: null, state: "off", speaking: false, thinkTimer: null, raf: 0, an: null,
                  greeting: false, greetHeard: false, greetTimers: [], yourTurn: false };
@@ -323,7 +354,7 @@
     dock.el.classList.toggle("your-turn", turnCue);
     dock.label.textContent = turnCue ? "Your turn — tap to talk" : (DOCK_LABEL[state] || "");
     dock.el.querySelector(".vd-icon").innerHTML = state === "listening" ? STOP_SVG : MIC_SVG;
-    dock.btn.disabled = state === "connecting" || state === "locked" || state === "greeting";
+    dock.btn.disabled = state === "connecting" || state === "locked" || state === "greeting" || state === "waiting";
     if (state !== "thinking" && dock.thinkTimer) { clearTimeout(dock.thinkTimer); dock.thinkTimer = null; }
     if (state === "listening") startLevel(); else stopLevel();
   }
@@ -331,7 +362,8 @@
   function settleDock() {
     if (!dock.el || dock.state === "off" || dock.state === "connecting" || dock.state === "listening") return;
     if (dock.greeting) return setDock("greeting");   // welcome still playing (or about to start)
-    if (S.voice && S.voice.micAllowed === false) return setDock("locked");   // A/B line playing: no barge-in
+    // talk button off: "locked" while the A/B line plays (no barge-in), "waiting" while the persona box is open
+    if (S.voice && S.voice.micAllowed === false) return setDock(dock.speaking ? "locked" : "waiting");
     if (dock.speaking) return setDock("speaking");
     if (dock.state === "thinking") return;   // wait for the reply (or the timeout)
     setDock("idle");
@@ -461,10 +493,18 @@
     if (els.sendBtn) els.sendBtn.disabled = true;
     if (els.options) els.options.style.display = "none";
     if (els.exitArea) els.exitArea.style.display = "none";
-    setProgress(`tour complete (${S.seq.length}/${S.seq.length})`);
+    setProgress("Tour complete");
+    if (els.skip) els.skip.disabled = true;   // nothing left to skip to
+    if ($("backBtn")) $("backBtn").disabled = true;
+    if (S.farewell) {   // closing clip (no arrival handling: currentStop is cleared)
+      S.currentStop = null; S.videoPlaying = false;
+      els.videoSource.src = `/video/${S.farewell}`;
+      els.video.load(); els.video.muted = true;
+      const p = els.video.play(); if (p && p.catch) p.catch(() => {});
+    }
   }
   if (els.exitBtn) els.exitBtn.addEventListener("click", endTour);
-  if (els.skip) els.skip.addEventListener("click", skipToNextStop);
+  if (els.skip) els.skip.addEventListener("click", nextStep);
 
   // text-mode input → same onUserText path the voice driver uses
   function submitText() {
@@ -577,10 +617,14 @@
 
   // ---------------------------------------------------------------- tour flow
   function playStop(name) {
+    // first main-tour stop: the Stage 2 card comes first, the walk starts when it is passed
+    // (skipToNextStop also speaks the line that names the stop: it was held back while the card was up)
+    if (needStage2(name)) { stage2Gate(name).then((ok) => { if (ok) skipToNextStop(); }); return; }
     dbg("playStop: " + name);
+    if (dock.yourTurn) { dock.yourTurn = false; settleDock(); }   // the Q&A cue ends when the walk starts (Skip)
     S.phase = "walking"; S.currentStop = name; S.videoPlaying = true; S.walkAnnounced = false;
     els.placeholder.style.display = "none";
-    els.videoSource.src = `/video/${name}`;
+    els.videoSource.src = `/video/${vidOf(name)}`;
     els.video.style.display = "block"; els.video.load();
     const rate = rateFor(name);  // chill/staircase = 1x, the rest = 2x
     els.video.defaultPlaybackRate = rate;
@@ -590,7 +634,7 @@
     els.video.playbackRate = rate;
     if (IS_PHONE) els.video.controls = false;   // new walk: no play bar until the visitor taps
     startWalkVideo();
-    setProgress(`walking to ${S.stops[name].name} (${S.stopIndex + 1}/${S.seq.length})`);
+    setProgress(stopLabel(name));
     // steer the model into WALKING mode (resets any prior arrival/Q&A context); the robot
     // names the destination once at the start of the walk, then small-talks.
     S.voice && S.voice.setAutoRespond && S.voice.setAutoRespond(true);   // model chats freely while walking
@@ -604,6 +648,7 @@
     const p = els.video.play();
     if (p && p.catch) p.catch((e) => {
       dbg("video.play() rejected: " + (e && e.name));
+      if (!S.videoPlaying) return;   // Skip/Back already moved on to the arrival: the walk is not waiting for a tap
       els.video.controls = true;
       setProgress(`▶ Tap play on the video to start walking to ${S.stops[S.currentStop].name}`);
     });
@@ -619,15 +664,16 @@
   // (covers programmatic play + manual native-control play, and survives source reloads).
   els.video.addEventListener("play", () => {
     els.video.playbackRate = rateFor(S.currentStop);
-    if (S.videoPlaying && S.currentStop) setProgress(`walking to ${S.stops[S.currentStop].name} (${S.stopIndex + 1}/${S.seq.length})`);
+    if (S.videoPlaying && S.currentStop) setProgress(stopLabel(S.currentStop));
   });
 
-  els.video.addEventListener("ended", () => {
+  function onVideoEnded() {
     if (IS_PHONE) els.video.controls = false;   // arrival: freeze on the last frame, no play bar
-    if (!S.currentStop) return;
+    // Only a walk in progress can arrive: replaying the finished video (play bar) is not a second arrival.
+    if (!S.currentStop || !S.videoPlaying) return;
     const name = S.currentStop;
     S.videoPlaying = false; S.stopIndex += 1; S.phase = "arrival";
-    setProgress(`arrived at ${S.stops[name].name} (${S.stopIndex}/${S.seq.length})`);
+    setProgress(stopLabel(name));
     // A/B appears only when BOTH hold: the video has ended (now) AND the visitor has
     // reacted to the robot's last line. So just arm the arrival gate and let the
     // conversation continue normally — the visitor's NEXT utterance fires runAB
@@ -644,7 +690,118 @@
     if (S.stopIndex >= S.seq.length && els.exitArea) {
       els.exitArea.style.display = "block"; dbg("last stop: exit button shown");
     }
-  });
+  }
+  els.video.addEventListener("ended", onVideoEnded);
+
+  // Next button: jump to the next checkpoint without waiting.
+  //   walking            -> arrive now and open the persona box
+  //   arrived, box not open yet -> open the persona box
+  //   persona box open   -> nothing (a persona must be clicked)
+  //   at the stop (Q&A)  -> start the walk to the next stop (after the last stop: end the tour)
+  // ---------------------------------------------------------------- Skip / Back (admin)
+  // Checkpoints, in order: overview pages, mic check, talk practice, then for every stop
+  // "walk starts" and "persona box". Skip goes to the next one, Back to the previous one.
+  // Both first stop whatever Mimi is saying, so they also work while her voice is playing.
+  async function settle() {
+    if (S.voice) { if (S.voice.interrupt) S.voice.interrupt(); else S.voice.cancelResponse(); }
+    for (let i = 0; i < 60 && S._skipping; i++) await new Promise((r) => setTimeout(r, 50));   // transition line being cut
+    await new Promise((r) => setTimeout(r, 0));   // let the interrupted step finish its own bookkeeping
+  }
+  const gateVis = (id) => $(id) && $(id).style.display !== "none";
+  const gateOpen = () => { const g = $("startGate"); return !!(g && g.classList.contains("show")); };
+  const boxOpen = () => els.options.style.display === "block";
+  function closeBox() { els.options.style.display = "none"; S._pending = null; setOptionsUI(null); S.busyAB = false; }
+  // Show stop idx as "arrived" (last frame of its walk video) with the persona box open.
+  function goBox(idx) {
+    const name = S.seq[idx];
+    closeBox(); S.awaitingArrivalUtterance = false;
+    if (els.exitArea) els.exitArea.style.display = "none";
+    S.stopIndex = idx;
+    playStop(name);
+    const toEnd = () => { if (S.currentStop === name && !S.videoPlaying) { try { els.video.pause(); els.video.currentTime = els.video.duration; } catch (e) {} } };
+    els.video.addEventListener("loadedmetadata", toEnd, { once: true });
+    try { els.video.pause(); } catch (e) {}
+    onVideoEnded();                 // a later native "ended" is ignored (videoPlaying is already false)
+    toEnd();
+    runAB(name);
+  }
+  // Start the walk to stop idx (video from the beginning + Mimi's transition line).
+  function goWalk(idx) {
+    closeBox(); S.awaitingArrivalUtterance = false;
+    if (els.exitArea) els.exitArea.style.display = "none";
+    S.currentStop = idx > 0 ? S.seq[idx - 1] : null;
+    skipToNextStop();
+  }
+  async function nextStep() {
+    if (S.tourOver || S._navBusy) return;
+    S._navBusy = true;
+    try {
+      if (gateOpen()) {
+        if (gateVis("gateStage2")) { $("s2Go").click(); return; }
+        if (gateVis("gateChill")) { $("chillGo").click(); return; }
+        if (gateVis("gateOverview")) { $("ovGo").click(); return; }
+        if (gateVis("gatePractice")) { dbg("skip: talk practice"); $("prGo").disabled = false; $("prGo").click(); return; }
+        // mic check: the browser's permission prompt cannot be skipped, so press the pending button
+        if (!$("gateGo").disabled) $("gateGo").click(); else if (gateVis("gateMic")) $("gateMicBtn").click();
+        return;
+      }
+      const speaking = S.busyAB && !boxOpen();   // a persona line is being spoken
+      await settle();
+      if (speaking) { dbg("skip: persona line cut short"); return; }   // its own flow goes on (B box / Q&A)
+      if (boxOpen() && S._pending) {
+        const P = S._pending;
+        if (P.practice && P.next === "A") { dbg("skip: practice A -> B"); P.next = "B"; setOptionsUI("B"); return; }
+        dbg("skip: persona box closed without a choice (" + P.name + ")");
+        closeBox(); skipToNextStop();
+        return;
+      }
+      if (boxOpen()) return;
+      if (S.videoPlaying && S.currentStop) {
+        dbg("skip: walk -> persona box (" + S.currentStop + ")");
+        goBox(S.seq.indexOf(S.currentStop));
+        return;
+      }
+      if (S.awaitingArrivalUtterance && S.arrivalStop) { dbg("skip: arrived -> persona box"); runAB(S.arrivalStop); return; }
+      dbg("skip: stop -> next walk");
+      skipToNextStop();
+    } finally { S._navBusy = false; }
+  }
+  async function prevStep() {
+    if (S.tourOver || S._navBusy) return;
+    S._navBusy = true;
+    try {
+      if (gateOpen()) {
+        if (gateVis("gateStage2")) { if (S2.cancel) S2.cancel(); return; }   // back to the practice stop
+        if (gateVis("gateChill")) {      // back to the mic check (phones) or to the overview (desktop)
+          $("gateChill").style.display = "none";
+          if (IS_M) $("gateCheck").style.display = ""; else if (OV.reopen) OV.reopen();
+          return;
+        }
+        if (gateVis("gateOverview")) { if (OV.back) OV.back(); return; }
+        if (gateVis("gatePractice")) { try { stopPractice(); } catch (e) {} $("gatePractice").style.display = "none"; $("gateCheck").style.display = ""; return; }
+        if (gateVis("gateCheck") && OV.reopen) OV.reopen();
+        return;
+      }
+      await settle();
+      const idx = S.currentStop ? S.seq.indexOf(S.currentStop) : -1;
+      if (idx < 0) {                                         // before the first walk: back to the card shown just before it
+        dbg("back: ready -> practice intro card");
+        chillIntro(() => { $("startGate").classList.remove("show"); });
+        return;
+      }
+      if (S.videoPlaying) {                                  // walking -> the previous stop's persona box
+        if (idx > 0) { dbg("back: walk -> previous persona box"); goBox(idx - 1); }
+        return;
+      }
+      if (boxOpen()) {
+        const P = S._pending;
+        if (P && P.practice && P.next === "B" && !P.busy) { dbg("back: practice B -> A"); P.next = "A"; setOptionsUI("A"); return; }
+        dbg("back: persona box -> start of this walk"); goWalk(idx);
+        return;
+      }
+      dbg("back: stop -> its persona box"); goBox(idx);       // after the description / in Q&A
+    } finally { S._navBusy = false; }
+  }
 
   // Manual control: jump to the NEXT stop's walking video and have Mimi speak the transition
   // (announce the destination by name + that stop's small talk). The next stop is taken from
@@ -657,8 +814,8 @@
     const targetIdx = curIdx + 1;                 // the stop AFTER the current one
     if (targetIdx >= S.seq.length) { endTour(); return; }
     S._skipping = true;
-    if (els.skip) els.skip.disabled = true;
     try {
+      if (!(await stage2Gate(S.seq[targetIdx]))) return;   // Stage 2 card (before the first main-tour stop); Back closes it
       S.stopIndex = targetIdx;
       S.awaitingArrivalUtterance = false;
       const name = S.seq[targetIdx];
@@ -668,13 +825,14 @@
       if (S.voice) S.voice.cancelResponse();
       playStop(name);                             // video + walking context for later free-chat turns
       // Force the transition line for THIS stop, independent of the prior conversation's momentum.
-      const intro = targetIdx <= 1;
+      const intro = targetIdx === 0;
       const small = intro
-        ? "then ask ONE short, friendly intro question, building naturally on anything they've already shared (are they a GT student? what do they study? what brings them to CODA?)"
+        ? "then ask ONE short, friendly intro question, building naturally on anything they've already shared (are they a GT student? what do they study? is this their first time in the CODA building?)"
         : (dest.probe ? ("then PIVOT the small talk to this stop's theme — " + dest.probe +
                          " — but PERSONALIZE it to what the visitor has already told you so far (their major, work, " +
                          "interests, hobbies, or anything they mentioned): tie this theme to their own background " +
-                         "rather than asking it generically, and ask just ONE short question")
+                         "rather than asking it generically, and ask just ONE short question. If they have told you " +
+                         "nothing about themselves yet, ask it plainly — NEVER invent facts about them")
                       : "then add ONE short, friendly small-talk line that builds on what they've shared");
       const transInstr = systemPrompt() + "\n\nRIGHT NOW: You are setting off walking toward " + nm +
         ". Reply with EXACTLY one short, natural line that FIRST announces you're heading to \"" + nm + "\" by name " +
@@ -684,7 +842,6 @@
       if (S.voice && S.voice.generateWith) await S.voice.generateWith(transInstr);
     } finally {
       S._skipping = false;
-      if (els.skip) els.skip.disabled = false;
     }
   }
 
@@ -731,15 +888,66 @@
       // Research: present the PERSONA CHOICE immediately (static cards — the utterance is
       // NOT shown yet) and generate both utterances in the BACKGROUND so a pick reveals
       // the chosen line with minimal latency.
+      const practice = isPractice(name);
+      setOptionsUI(practice ? "A" : null);
       els.options.style.display = "block";
       els.chat.scrollTop = els.chat.scrollHeight;
-      S._pending = { name, gen: generateChoice(name, recentUser) };
+      S._pending = { name, gen: generateChoice(name, recentUser), practice, next: "A", busy: false };
     }
+  }
+
+  // A/B box modes. null = normal choice. "A"/"B" = practice round: only that guide can be played
+  // (A first, then B), so the visitor hears both styles once before the real tour starts.
+  const OPT_TITLE = "Choose the robot's persona for this stop";
+  function setOptionsUI(step) {
+    const title = els.options.querySelector(".panel-title");
+    const btn = { A: els.options.querySelector('button[data-choice="A"]'), B: els.options.querySelector('button[data-choice="B"]') };
+    // The comparison table (length, content, tone, humor) is shown in the practice round only.
+    // In the main tour the box is just the title and the two buttons.
+    els.options.classList.toggle("compact", !step);
+    els.options.dataset.step = step || "";   // practice: the column whose turn it is gets a frame (style.css)
+    if (!step) {
+      if (title) title.textContent = OPT_TITLE;
+      ["A", "B"].forEach((k) => { btn[k].disabled = false; btn[k].style.opacity = ""; btn[k].innerHTML = `<i class="ab-badge">${k}</i>${k === "A" ? "Functional" : "Social"}`; });
+      return;
+    }
+    if (title) title.textContent = step === "A"
+      ? "Practice (1/2): listen to robot persona A first."
+      : "Practice (2/2): now listen to robot persona B at the same spot.";
+    ["A", "B"].forEach((k) => {
+      const on = k === step;
+      btn[k].disabled = !on; btn[k].style.opacity = "";
+      btn[k].textContent = "Listen to " + k;
+    });
+  }
+  // Practice round: play the clicked guide's line; after A show the box again for B; after B go to Q&A.
+  // No label is saved and the persona style stays neutral (personaChosen is not set).
+  async function practiceStep(label) {
+    const P = S._pending;
+    if (!P || P.busy || label !== P.next) return;
+    P.busy = true;
+    els.options.style.display = "none";
+    const res = await P.gen;
+    const text = chosenLine(P.name, label, res);
+    dbg("practice: guide " + label);
+    if (text) {
+      push("assistant", text);
+      if (S.voice) { S.voice.setMuted(false); await S.voice.speak(text); }
+    }
+    if (label === "A") {
+      P.next = "B"; P.busy = false;
+      setOptionsUI("B"); els.options.style.display = "block";
+      return;
+    }
+    S._pending = null; setOptionsUI(null);
+    S.busyAB = false;
+    resumeQA(P.name, text);
   }
 
   els.options.querySelectorAll("button[data-choice]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!S._pending) return;
+      if (S._pending.practice) { practiceStep(btn.dataset.choice); return; }
       const { name, gen } = S._pending; S._pending = null;
       const label = btn.dataset.choice;
       const snapshot = S.messages.slice();   // conversation at the moment of the choice (saved with the label)
@@ -769,6 +977,7 @@
     const text = (gen && gen.ok) ? (label === "A" ? gen.A : gen.B) : "";
     if (text) return text;
     const s = S.stops[name] || {};
+    if (s.a || s.b) return label === "A" ? (s.a || "") : (s.b || "");
     return label === "A" ? (s.ff || "") : [s.ff, s.as].filter(Boolean).join(" ");
   }
 
@@ -784,6 +993,7 @@
 
   function resumeQA(name, desc) {
     S.phase = "qa";   // at-location Q&A: text-mode replies may use web search for facts
+    dock.yourTurn = true;   // talk button: "Your turn" cue until the visitor taps (to ask, or to move on)
     // Re-enable the live voice and steer the model into Q&A mode for THIS stop: answer
     // questions about it, then ask whether to continue. (setInstructions doesn't trigger
     // a reply, and there's no pending turn here, so it can't spawn a parallel reply.)
@@ -792,6 +1002,7 @@
       S.voice.setAutoRespond && S.voice.setAutoRespond(true);   // re-enable model replies for Q&A
       S.voice.setInstructions(phaseInstructions(qaCtx(name, desc || "")));
     }
+    settleDock();
     focusInput();   // A/B chosen line just shown -> return cursor to the input (text mode)
   }
 
@@ -805,7 +1016,7 @@
       await fetch("/save_persona_datapoint", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: "research", episode_id: SESSION_ID, stop_id: S.stopIndex, stop_name: name,
+          mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
           transcript, visitor_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
         }),
       });
@@ -825,6 +1036,17 @@
 
   // ---------------------------------------------------------------- init
   (async function init() {
+    // Skip (admin): one fixed button in the top-right corner, there from the first screen to the last.
+    // ?skip=0 hides it.
+    if (els.skip) {
+      const nav = document.createElement("div"); nav.id = "adminNav";
+      const back = document.createElement("button");
+      back.id = "backBtn"; back.type = "button"; back.className = "btn ghost"; back.textContent = "⏮ Back";
+      back.addEventListener("click", prevStep);
+      nav.appendChild(back); nav.appendChild(els.skip);
+      document.body.appendChild(nav);
+      if (new URLSearchParams(location.search).get("skip") === "0") nav.style.display = "none";
+    }
     {  // debug copy button — always available so the tester can share the session log
       const btn = document.createElement("button");
       btn.id = "debugBtn";
@@ -868,19 +1090,111 @@
     try {
       const d = await fetch("/tour_content").then((r) => r.json());
       S.seq = d.sequence; S.stops = d.stops;
+      // the practice round exists only in research mode (deploy has no choice to practice)
+      S.practice = new Set(DEPLOY ? [] : (d.practice || []));
+      S.farewell = d.farewell_video || null;
     } catch (e) { console.error("[tour_content]", e); }
 
     // preview the first stop (not played until the visitor agrees)
     if (S.seq.length) {
       els.placeholder.style.display = "none";
-      els.videoSource.src = `/video/${S.seq[0]}`;
+      els.videoSource.src = `/video/${vidOf(S.seq[0])}`;
       els.video.style.display = "block"; els.video.load();
-      setProgress(`ready — first stop: ${S.stops[S.seq[0]].name} (0/${S.seq.length})`);
+      setProgress(stopLabel(S.seq[0]));
     }
     // Desktop: auto-start the voice (Mimi greets and offers the tour).
     // Phones: first pass the start gate (mic allowed + landscape), then start on that tap.
-    if (IS_M) runStartGate(); else startVoice(true);
+    showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); });
   })();
+
+  // ---------------------------------------------------------------- overview (first screen)
+  // Shows the two stages before anything starts: the practice session (talk button + both robot
+  // personas at the practice spot) and the main tour with a picture of every stop. The pictures are
+  // the last frame of each walk video (static/thumbs/<video id>.jpg). ?overview=0 skips it.
+  const OV = { back: null, reopen: null };
+  // Card shown once, right before the first main-tour stop: the order of every stop
+  // (walk + small talk, choose a persona, listen, Q&A) and the pictures of the stops.
+  // Resolves true when "Start main tour" is pressed, false when Back closes it.
+  const S2 = { pending: null, cancel: null };
+  const needStage2 = (name) => !S._stage2Seen && S.practice.size > 0 && !isPractice(name) && !!$("gateStage2") &&
+    new URLSearchParams(location.search).get("overview") !== "0";
+  function stage2Gate(name) {
+    if (!needStage2(name)) return Promise.resolve(true);
+    if (S2.pending) return S2.pending;
+    const g = $("startGate"), card = $("gateStage2");
+    S2.pending = new Promise((resolve) => {
+      ["gateOverview", "gateCheck", "gatePractice", "gateChill"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+      card.style.display = ""; card.scrollTop = 0;
+      g.classList.add("show");
+      dbg("stage 2 card shown");
+      if (S.voice && S.voice.setMicEnabled) S.voice.setMicEnabled(false);   // no conversation while the card is read
+      const close = (ok) => {
+        card.style.display = "none"; g.classList.remove("show");
+        S2.pending = null; S2.cancel = null;
+        if (ok) S._stage2Seen = true;
+        if (S.voice && S.voice.setMicEnabled) S.voice.setMicEnabled(true);
+        dbg("stage 2 card " + (ok ? "passed" : "closed by Back"));
+        resolve(ok);
+      };
+      $("s2Go").onclick = () => close(true);
+      S2.cancel = () => close(false);
+    });
+    return S2.pending;
+  }
+  // Card shown right before the Chill Space practice (after the overview and, on phones, after the
+  // talk-button practice): small talk on the walk, then both personas at the spot. No practice stop -> no card.
+  function chillIntro(go) {
+    const g = $("startGate"), card = $("gateChill");
+    if (!g || !card || !S.practice.size || new URLSearchParams(location.search).get("overview") === "0") { go(); return; }
+    ["gateOverview", "gateCheck", "gatePractice"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+    card.style.display = ""; card.scrollTop = 0;
+    g.classList.add("show");
+    $("chillGo").onclick = () => { card.style.display = "none"; dbg("practice intro passed"); go(); };
+  }
+  function showOverview(next) {
+    const g = $("startGate"), card = $("gateOverview");
+    if (!g || !card || !S.seq.length || new URLSearchParams(location.search).get("overview") === "0") { next(); return; }
+    const fig = (n, label) => {
+      const f = document.createElement("figure");
+      const img = document.createElement("img"); img.alt = S.stops[n].name; img.loading = "lazy";
+      img.src = "/static/thumbs/" + vidOf(n) + ".jpg";
+      const c = document.createElement("figcaption");
+      const b = document.createElement("b"); b.textContent = label;
+      c.appendChild(b); c.appendChild(document.createTextNode(S.stops[n].name));
+      f.appendChild(img); f.appendChild(c); return f;
+    };
+    S.seq.filter((n) => !isPractice(n)).forEach((n) => { if ($("ovTour")) $("ovTour").appendChild(fig(n, String(realNo(n)))); });
+    $("ovCount").textContent = "· " + realTotal() + " stops";
+    $("s2Count").textContent = realTotal() + " stops";
+    if (INPUT_MODE !== "voice" || !IS_M) $("ovMic").style.display = "none";   // no talk-button practice there
+    else $("chillStep").textContent = "Practice 2 of 2";            // 1 of 2 is the talk-button practice
+    if (!S.practice.size) $("ovSec1").style.display = "none";                  // deploy mode: no practice session
+    S.seq.filter(isPractice).slice(0, 1).forEach((n) => { if ($("chillThumb")) $("chillThumb").appendChild(fig(n, "Practice")); });
+    // Two pages: 1 = practice session, 2 = main tour. Deploy mode has no practice session: page 2 only.
+    const pages = [card];   // one page: both stages
+    let i = 0, passed = false, started = false;
+    const show = () => {
+      card.scrollTop = 0;
+    };
+    $("gateCheck").style.display = "none";
+    card.style.display = "";
+    g.classList.add("show");
+    show();
+    $("ovGo").addEventListener("click", () => {
+      if (passed) return;
+      if (i < pages.length - 1) { i += 1; show(); return; }
+      passed = true;
+      card.style.display = "none";
+      dbg("overview passed");
+      if (IS_M) $("gateCheck").style.display = ""; else g.classList.remove("show");
+      if (!started || !IS_M) { started = true; next(); }   // phone set-up (runStartGate) runs once, also after a Back
+    });
+    OV.back = () => { if (i > 0) { i -= 1; show(); } };
+    OV.reopen = () => {            // Back from the mic check
+      passed = false; i = pages.length - 1;
+      $("gateCheck").style.display = "none"; card.style.display = ""; show();
+    };
+  }
 
   // ---------------------------------------------------------------- phone gates
   // Start gate: like a pre-flight check — microphone permission AND landscape orientation
@@ -1035,12 +1349,13 @@
         dbg("gate: checks passed -> practice");
         return;
       }
-      beginTour();
+      chillIntro(beginTour);
     });
     if (needPractice) setupPractice(() => { practiceOK = true; render(); });
-    $("prGo").addEventListener("click", () => { if (!$("prGo").disabled) { stopPractice(); beginTour(); } });
+    $("prGo").addEventListener("click", () => { if (!$("prGo").disabled) { stopPractice(); chillIntro(beginTour); } });
 
     function beginTour() {
+      if (started) { g.classList.remove("show"); return; }   // came back here with Back: the tour is already set up
       started = true;
       // Touch devices (Android Chrome): go full screen and lock to landscape. Desktop stays windowed;
       // iOS ignores both (the rotate cover still applies).

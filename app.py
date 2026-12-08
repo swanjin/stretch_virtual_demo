@@ -65,7 +65,7 @@ STOPS: Dict[str, Dict[str, str]] = TOUR["stops"]
 
 SYSTEM_PROMPT = (
     "You are Mimi, a friendly tour-guide robot on the 6th floor of the Georgia Tech "
-    "CODA building. You physically walk visitors through 7 stops, making light small "
+    "CODA building. You physically walk visitors through the stops of the floor, making light small "
     "talk while walking and describing each location on arrival. The visitor speaks and "
     "types in English; ALWAYS reply in English. "
     "Keep responses very brief (1-2 sentences), never mention 'video' (you are physically "
@@ -182,7 +182,8 @@ def video(video_id: str):
 
 @app.route("/tour_content", methods=["GET"])
 def tour_content():
-    return jsonify({"sequence": TOUR_SEQUENCE, "stops": STOPS})
+    return jsonify({"sequence": TOUR_SEQUENCE, "stops": STOPS,
+                    "practice": TOUR.get("practice", []), "farewell_video": TOUR.get("farewell_video")})
 
 
 # ---------------------------------------------------------------------------
@@ -220,11 +221,16 @@ def chat_route():
     # robot behaves identically. Fall back to the built-in prompt if none given.
     sys_content = (data.get("instruction") or "").strip() or SYSTEM_PROMPT
     convo = to_openai_messages(data.get("messages", []))
+    # One-off instruction (e.g. the transition line after Skip): repeated AFTER the conversation, because at the
+    # top alone the chat model tends to keep answering the last message instead of following it.
+    directive = (data.get("directive") or "").strip()
     try:
         if data.get("allow_search"):
             # Q&A phase only: the model auto web-searches for facts it can't answer from context.
             return {"ok": True, "assistant": answer_with_search(sys_content, convo)}
         messages = [{"role": "system", "content": sys_content}] + convo
+        if directive:
+            messages.append({"role": "system", "content": directive})
         return {"ok": True, "assistant": chat(messages, max_tokens=120)}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 200
@@ -260,6 +266,26 @@ def generate_options():
         return {"ok": False, "error": f"Unknown stop: {data.get('stop_name')}"}, 400
 
     recent = (data.get("recent_user_message") or "").strip()
+    if stop.get("a") and stop.get("b"):
+        # FIXED scripts (data/tour_content.json "a"/"b"): the place description is identical for every
+        # visitor, so the A/B contrast is controlled. Only the short opening nod to the visitor's last
+        # words is generated, one per persona.
+        nod_a, nod_b = "Okay.", "Oh, nice!"
+        if recent:
+            try:
+                j = classify_json(
+                    "A tour-guide robot has just arrived at a stop. Before it introduces the place, it gives a "
+                    "short nod to what the visitor just said. Write that nod twice, in spoken English.\n"
+                    f'Visitor just said: "{recent}"\n'
+                    "a: neutral and matter-of-fact, 1-4 words, no emotion (e.g. \"Okay.\", \"Got it.\", \"I see.\").\n"
+                    "b: warm and personal, at most 10 words, reacting to the content of what they said.\n"
+                    "Neither may contain a question, a place name, or a description of any place.\n"
+                    'Respond ONLY with JSON: {"a": "...", "b": "..."}')
+                nod_a = (str(j.get("a") or "").strip() or nod_a)[:60]
+                nod_b = (str(j.get("b") or "").strip() or nod_b)[:120]
+            except Exception:
+                pass
+        return {"ok": True, "options": {"functional": f"{nod_a} {stop['a']}", "social": f"{nod_b} {stop['b']}"}}
     arrival = (
         f"CONTEXT: You have just physically ARRIVED at \"{stop['name']}\" with the visitor. This message MUST "
         f"contain THREE parts, in this order:\n"
@@ -268,7 +294,7 @@ def generate_options():
         f"part and is REQUIRED;\n"
         f"  (3) close by asking whether they have any other questions about this spot, or would like to move on "
         f"to the next stop.\n"
-        f"Key fact about {stop['name']}: {stop['ff']}\nBehind-the-scenes detail: {stop['as']}\n"
+        f"Key fact about {stop['name']}: {stop.get('ff', '')}\nBehind-the-scenes detail: {stop.get('as', '')}\n"
         f"The visitor's last message was: \"{recent}\" — keep the part-(1) nod brief and never let it crowd out "
         f"the description.\n"
         "Speak in plain, everyday spoken English - simple words, contractions, nothing literary or formal.\n"
