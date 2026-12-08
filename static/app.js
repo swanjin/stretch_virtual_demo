@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v32-abdesc";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v36-consent-res";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -734,6 +734,7 @@
     skipToNextStop();
   }
   async function nextStep() {
+    if (consentOpen()) { if (CN.skip) CN.skip(); return; }
     if (S.tourOver || S._navBusy) return;
     S._navBusy = true;
     try {
@@ -769,6 +770,7 @@
     } finally { S._navBusy = false; }
   }
   async function prevStep() {
+    if (consentOpen()) { if (CN.back) CN.back(); return; }
     if (S.tourOver || S._navBusy) return;
     S._navBusy = true;
     try {
@@ -1168,8 +1170,126 @@
     }
     // Desktop: auto-start the voice (Mimi greets and offers the tour).
     // Phones: first pass the start gate (mic allowed + landscape), then start on that tap.
-    showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); });
+    consentGate(() => showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); }));
   })();
+
+  // ---------------------------------------------------------------- consent (before the first screen)
+  // Research mode only. Key information -> full form (read to the end) -> signature drawn with mouse or finger.
+  // The name is the rater name, the date is today's (mm/dd/yyyy, kept current while the screen is open).
+  // The server writes them onto the form's last page (/save_consent). ?consent=0 skips it (testing).
+  const consentOpen = () => { const g = $("consentGate"); return !!(g && g.classList.contains("show")); };
+  const CN = { skip: null, back: null };   // what the admin Skip / Back buttons do while consent is open
+  function consentGate(next) {
+    const g = $("consentGate");
+    const name = (window.APP && window.APP.rater) || "";
+    // Shown on every page load, also after a reload of a signed session (each load is a new session id).
+    if (!g || DEPLOY || new URLSearchParams(location.search).get("consent") === "0") { next(); return; }
+
+    const cards = ["cnKey", "cnFull", "cnSign", "cnDone", "cnDeclined"];
+    const show = (id) => { cards.forEach((c) => { $(c).style.display = c === id ? "" : "none"; }); g.scrollTop = 0; if (id === "cnSign") fitPad(); };
+    const today = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return p(d.getMonth() + 1) + "/" + p(d.getDate()) + "/" + d.getFullYear(); };
+    $("cnName").textContent = name;
+    const setDate = (d) => { $("cnDate").textContent = d; if ($("cnDate2")) $("cnDate2").textContent = d; };   // participant and researcher lines
+    setDate(today());
+    const dateTimer = setInterval(() => setDate(today()), 20000);
+
+    // step 2: the button turns on once the end of the form has been on screen
+    const doc = $("cnDoc");
+    const readCheck = () => {
+      if (doc.scrollTop + doc.clientHeight >= doc.scrollHeight - 24) { $("cnFullGo").disabled = false; $("cnFullGo").textContent = "Next: sign"; }
+    };
+    doc.addEventListener("scroll", readCheck, { passive: true });
+    $("cnKeyGo").onclick = () => { show("cnFull"); readCheck(); };
+    $("cnFullBack").onclick = () => show("cnKey");
+    $("cnFullGo").onclick = () => show("cnSign");
+    $("cnSignBack").onclick = () => show("cnFull");
+    $("cnDecline").onclick = () => show("cnDeclined");
+    $("cnDeclinedBack").onclick = () => show("cnSign");
+
+    // step 3: signature pad. Strokes are kept in units of the pad's width, so a resize redraws them.
+    const pad = $("cnPad"), ctx = pad.getContext("2d");
+    let strokes = [], cur = null;
+    const count = () => strokes.reduce((n, st) => n + st.length, 0);
+    const redraw = () => {
+      const w = pad.clientWidth, h = pad.clientHeight;
+      ctx.setTransform(pad.width / w, 0, 0, pad.height / h, 0, 0);
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "#B8B5A9"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(14, h - 26); ctx.lineTo(w - 14, h - 26); ctx.stroke();
+      ctx.strokeStyle = "#111"; ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      strokes.forEach((st) => {
+        ctx.beginPath(); ctx.moveTo(st[0][0] * w, st[0][1] * w);
+        if (st.length === 1) ctx.lineTo(st[0][0] * w + 0.1, st[0][1] * w);
+        for (let i = 1; i < st.length; i++) ctx.lineTo(st[i][0] * w, st[i][1] * w);
+        ctx.stroke();
+      });
+      $("cnSignGo").disabled = count() < 8;
+    };
+    function fitPad() {
+      const r = window.devicePixelRatio || 1, w = pad.clientWidth, h = pad.clientHeight;
+      if (!w || !h) return;
+      pad.width = Math.round(w * r); pad.height = Math.round(h * r);
+      redraw();
+    }
+    const at = (e) => { const b = pad.getBoundingClientRect(); return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.width]; };
+    pad.addEventListener("pointerdown", (e) => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) {} cur = [at(e)]; strokes.push(cur); redraw(); });
+    pad.addEventListener("pointermove", (e) => { if (!cur) return; e.preventDefault(); cur.push(at(e)); redraw(); });
+    const end = () => { cur = null; };
+    pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end);
+    window.addEventListener("resize", () => { if ($("cnSign").style.display !== "none" && consentOpen()) fitPad(); });
+    $("cnClear").onclick = () => { strokes = []; cur = null; $("cnErr").textContent = ""; redraw(); };
+
+    // A name the PDF's built-in font cannot write (e.g. Korean) goes along as a small picture.
+    const nameImage = () => {
+      if (!/[^\u0000-ÿ]/.test(name)) return null;
+      const c = document.createElement("canvas"), x = c.getContext("2d");
+      x.font = "48px sans-serif"; c.width = Math.ceil(x.measureText(name).width) + 16; c.height = 64;
+      x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+      x.fillStyle = "#000"; x.font = "48px sans-serif"; x.textBaseline = "middle"; x.fillText(name, 8, 34);
+      return c.toDataURL("image/jpeg", 0.92);
+    };
+
+    $("cnSignGo").onclick = async () => {
+      const btn = $("cnSignGo");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…"; $("cnErr").textContent = "";
+      const date = today(); setDate(date);
+      try {
+        const r = await fetch("/save_consent", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ episode_id: SESSION_ID, name, date, strokes, name_image: nameImage() }),
+        }).then((x) => x.json());
+        if (!r || !r.ok) throw new Error((r && r.error) || "save failed");
+        clearInterval(dateTimer);
+        $("cnCopy").href = r.copy_url;
+        dbg("consent signed (" + date + ")");
+        show("cnDone");
+      } catch (e) {
+        console.error("[consent]", e);
+        $("cnErr").textContent = "Could not save the signed form. Please try again.";
+        btn.textContent = "I agree and sign"; btn.disabled = count() < 8;
+      }
+    };
+    $("cnDoneGo").onclick = () => { g.classList.remove("show"); next(); };
+
+    // Admin Skip / Back: one consent screen at a time. Skip on the sign screen leaves consent unsigned (testing).
+    const cur_ = () => cards.find((c) => $(c).style.display !== "none");
+    CN.skip = () => {
+      const c = cur_();
+      if (c === "cnKey") { show("cnFull"); readCheck(); }
+      else if (c === "cnFull") show("cnSign");
+      else if (c === "cnDone") $("cnDoneGo").click();
+      else { dbg("skip: consent left unsigned"); clearInterval(dateTimer); g.classList.remove("show"); next(); }
+    };
+    CN.back = () => {
+      const c = cur_();
+      if (c === "cnFull") show("cnKey");
+      else if (c === "cnSign" || c === "cnDeclined") show(c === "cnSign" ? "cnFull" : "cnSign");
+      else if (c === "cnDone") show("cnSign");
+    };
+
+    show("cnKey");
+    g.classList.add("show");
+  }
 
   // ---------------------------------------------------------------- overview (first screen)
   // Shows the two stages before anything starts: the practice session (talk button + both robot

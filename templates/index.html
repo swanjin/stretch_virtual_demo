@@ -123,6 +123,138 @@
   </main>
 
   {% if not start %}
+  <!-- Consent (research mode, before anything else): key information -> full form -> signature.
+       The wording is the consent form's own (static/consent/consent_form.pdf); app.js runs the steps. -->
+  <div id="consentGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="cnTitle1">
+    <div class="gate-card cn" id="cnKey">
+      <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Step 1 of 3</span></div>
+      <div class="gate-title" id="cnTitle1">Key information</div>
+      <div class="cn-sub">Study for AI-powered tour guide robot: Virtual Data Collection Study</div>
+      <div class="cn-cards">
+        <section class="ov-sec"><h3>What am I being asked to do?</h3>
+          <ul>
+            <li>You are asked to <b>join a research study</b>.</li>
+            <li>This page will help you decide if you want to join.</li>
+            <li><b>It is your choice.</b> If you have questions, please ask.</li>
+          </ul></section>
+        <section class="ov-sec"><h3>What is this study about and what will you do?</h3>
+          <ul>
+            <li>This study looks at how people interact with an AI-powered tour guide robot and how different communication styles affect their experience.</li>
+            <li>You will <b>interact with a virtual robot</b> during an online guided tour and <b>choose the robot responses you prefer</b>.</li>
+            <li>After the interaction, you will complete <b>a short survey</b>.</li>
+            <li>The whole study will take <b>about 30 minutes</b>.</li>
+          </ul></section>
+        <section class="ov-sec"><h3>Are there any risks?</h3>
+          <ul>
+            <li><b>The risks are small</b>, like talking to someone or using a simple machine.</li>
+            <li>You might feel a little frustrated if the robot does not respond as expected.</li>
+            <li>You might feel a little uncomfortable talking about your thoughts with someone you do not know well.</li>
+            <li>You <b>can skip any questions</b> you do not want to answer in the post-survey.</li>
+          </ul></section>
+        <section class="ov-sec"><h3>Why might you want to volunteer?</h3>
+          <ul>
+            <li>You might not get something directly from this study, but your help will teach us more about how AI-powered tour guide robot can make social and emotional interactions better.</li>
+            <li>This might help in making better AI systems.</li>
+          </ul></section>
+        <section class="ov-sec cn-wide"><h3>Do you have to take part in this study?</h3>
+          <ul>
+            <li><b>No</b>, you do not have to join if you do not want to.</li>
+            <li>You <b>can stop at any time</b>.</li>
+            <li>If you stop before completing the study, you will <b>not receive the compensation</b>.</li>
+          </ul></section>
+      </div>
+      <button type="button" class="gate-go" id="cnKeyGo">Next: full consent form</button>
+    </div>
+
+    <div class="gate-card cn" id="cnFull" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Step 2 of 3</span></div>
+      <div class="gate-title">Consent form</div>
+      <div class="cn-sub">Please read to the end. <a href="{{ url_for('static', filename='consent/consent_form.pdf') }}" target="_blank" rel="noopener">Open as PDF</a></div>
+      <div class="cn-doc" id="cnDoc" tabindex="0">
+        <p class="cn-c"><b>CONSENT DOCUMENT FOR ENROLLING ADULT PARTICIPANTS IN A RESEARCH STUDY</b><br><b>Georgia Institute of Technology</b></p>
+        <h3>Project Title:</h3><p>Study for AI-powered tour guide robot</p>
+        <h3>Investigators:</h3><p>Jennifer G. Kim, Ph.D. (Principal Investigator), Sehoon Ha, Ph.D. (CO-Principal Investigator), Seung wan Jin</p>
+        <h3>Protocol and Consent Title:</h3><p>Tour_guide_robot_Consent_Virtual_Data_Collection</p>
+        <p>You are being asked to be a volunteer in a research study.</p>
+        <h3>Purpose:</h3>
+        <p>The purpose of this study is to see how AI-powered tour guide robot interact with people and to understand the social and cognitive benefits of these interactions.</p>
+        <h3>Exclusion/Inclusion Criteria:</h3>
+        <ul>
+          <li>Participants must be 18 or older.</li>
+          <li>Participants should not be afraid of interacting with robots</li>
+          <li>Participants must be proficient in English</li>
+          <li>For the virtual study, you must be willing to engage in about 30 minutes online using a device with a microphone and a stable internet connection.</li>
+          <li>Participants must voluntarily consent to participate.</li>
+        </ul>
+        <h3>Procedures:</h3>
+        <p>If you decide to participate, you will:</p>
+        <ul><li>Agree to interact with a virtual robot, choosing the robot responses you prefer during the tour, and to complete a post-survey.</li></ul>
+        <h3>Risks or Discomforts:</h3>
+        <p>Risks are small, like everyday activities like talking to someone or using a simple machine. You might feel frustrated if the robot does not respond as expected. You might feel uncomfortable sharing personal thoughts. If you do not want to answer a question in the post-survey, you can skip it.</p>
+        <h3>Benefits:</h3>
+        <p>You might not get direct benefits, but your participation will help researchers understand and improve AI-powered tour guide robot. You will receive $5 in cash or a gift card for completing the study. U.S. Tax Law requires that a 1099-misc be issued if U.S. tax residents receive $600 or more per calendar year. If non-U.S. tax residents receive more than $75, mandatory 30% withholding is required. Your address and Tax I.D. may be collected for compensation purposes only. This information will be shared only with the Georgia Tech department that issues compensation, if any, for your participation.</p>
+        <h3>Use of Photographs, Audio, or Video Recordings:</h3>
+        <ul><li>Audio and video recordings will not be stored during the study. If you speak to the robot, your voice will be used only for real-time speech recognition, and your conversation with the robot will be saved as a text transcript under a participant ID.</li></ul>
+        <h3>Confidentiality:</h3>
+        <p>Your personal information will be kept private. The data will be coded and stored securely. Your name will not appear in any published results. The Georgia Institute of Technology IRB and the Office of Human Research Protections may look over study records during required reviews.</p>
+        <h3>Costs to You:</h3>
+        <p>There are no costs to you, other than your time, for participating in this study.</p>
+        <h3>Questions about the Study:</h3>
+        <p>If you have any questions about the study, you may contact Dr. Jennifer G. Kim on the telephone (404) 625-9353 or jennifer.kim@cc.gatech.edu.</p>
+        <h3>Your Rights as a Research Participant:</h3>
+        <ul>
+          <li>Participation is voluntary.</li>
+          <li>You can leave the study at any time without giving a reason and without penalty.</li>
+          <li>If added information comes up that may affect your decision, we will tell you.</li>
+          <li>You will get a copy of this consent form to keep.</li>
+          <li>Signing this form does not take away any of your legal rights.</li>
+        </ul>
+        <p>&ldquo;If you have any questions about your rights as a research participant, you may contact irb@gatech.edu&rdquo;</p>
+        <p id="cnEnd">If you sign below, it means that you have read (or have had read to you) the information given in this consent form, and you would like to be a volunteer in this study.</p>
+      </div>
+      <div class="cn-row">
+        <button type="button" class="cn-back" id="cnFullBack">Back</button>
+        <button type="button" class="gate-go" id="cnFullGo" disabled>Scroll to the end to continue</button>
+      </div>
+    </div>
+
+    <div class="gate-card cn" id="cnSign" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Step 3 of 3</span></div>
+      <div class="gate-title">Sign</div>
+      <div class="cn-sub">If you sign below, it means that you have read (or have had read to you) the information given in this consent form, and you would like to be a volunteer in this study.</div>
+      <div class="cn-fields">
+        <div class="cn-f"><span>Participant name (printed)</span><b id="cnName"></b></div>
+        <div class="cn-f"><span>Date</span><b id="cnDate"></b></div>
+      </div>
+      <div class="cn-padhead"><span>Participant signature: sign in the box with your finger or mouse</span><button type="button" class="cn-clear" id="cnClear">Clear</button></div>
+      <canvas id="cnPad" aria-label="Signature box"></canvas>
+      <div class="cn-fields cn-res">
+        <div class="cn-f"><span>Signature of person obtaining consent</span><img src="{{ url_for('static', filename='consent/researcher_signature.jpg') }}" alt="Seung Wan Jin"></div>
+        <div class="cn-f"><span>Date</span><b id="cnDate2"></b></div>
+      </div>
+      <div class="cn-err" id="cnErr" role="alert"></div>
+      <div class="cn-row">
+        <button type="button" class="cn-back" id="cnSignBack">Back</button>
+        <button type="button" class="gate-go" id="cnSignGo" disabled>I agree and sign</button>
+      </div>
+      <button type="button" class="cn-decline" id="cnDecline">I do not agree</button>
+    </div>
+
+    <div class="gate-card cn" id="cnDone" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Signed</span></div>
+      <div class="gate-title">Thank you</div>
+      <div class="cn-sub">Your signed consent form is saved. You can keep a copy.</div>
+      <a class="cn-copy" id="cnCopy" href="#" download>Download your copy (PDF)</a>
+      <button type="button" class="gate-go" id="cnDoneGo">Continue</button>
+    </div>
+
+    <div class="gate-card cn" id="cnDeclined" style="display:none">
+      <div class="gate-title">You chose not to take part</div>
+      <div class="cn-sub">Nothing was saved. You can close this page. Thank you for your time.</div>
+      <button type="button" class="cn-back" id="cnDeclinedBack">Go back to the form</button>
+    </div>
+  </div>
+
   <!-- Phones only (shown by app.js): pre-start check (mic + landscape), and a rotate-back cover -->
   <div id="startGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
     <!-- Overview (first screen, all layouts): the two stages of the session, with a picture of every stop.

@@ -490,6 +490,185 @@ def save_stop_rating():
     return {"ok": True, "created_at": created_at}
 
 
+# ---------------------------------------------------------------------------
+# Consent form (research mode): the participant signs on screen; the name, signature and date are
+# written onto page 4 of static/consent/consent_form.pdf and the signed copy is kept in data/consents/.
+# The "Person Obtaining Consent" lines get the researcher's signature picture and the same date.
+# ---------------------------------------------------------------------------
+CONSENT_PDF = APP_ROOT / "static" / "consent" / "consent_form.pdf"
+CONSENT_DIR = DATA_DIR / "consents"
+# "Person Obtaining Consent": the researcher's name in a script font (a picture, baseline at 70% of its height)
+CONSENT_RESEARCHER_SIG = APP_ROOT / "static" / "consent" / "researcher_signature.jpg"
+_C_RSIG = (78.0, 462.0, 40.0)                # x, y of the signature line, picture height
+_C_RDATE = (74.0, 407.2)                     # baseline of the researcher's date
+# Page 4 positions in PDF points (origin bottom-left, page 612 x 792)
+_C_NAME = (76.0, 640.0)                      # baseline of the printed name, above its line
+_C_DATE = (74.0, 523.5)                      # baseline of the date
+_C_SIG = (78.0, 578.0, 270.0, 36.0)          # signature box: x, bottom, width, height (sits on the line)
+
+
+def _jpeg_size(b: bytes):
+    """(width, height) of a baseline/progressive JPEG, or None."""
+    i = 2
+    while i + 9 < len(b):
+        if b[i] != 0xFF:
+            return None
+        m = b[i + 1]
+        if m in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(b[i + 7:i + 9], "big"), int.from_bytes(b[i + 5:i + 7], "big")
+        i += 2 + int.from_bytes(b[i + 2:i + 4], "big")
+    return None
+
+
+def _signed_consent_pdf(name: str, date: str, strokes, name_jpeg: bytes | None) -> bytes:
+    from io import BytesIO
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import (ArrayObject, DecodedStreamObject, DictionaryObject, NameObject,
+                               NumberObject, StreamObject)
+
+    ops: List[str] = []
+    xobjects = DictionaryObject()
+    ow = PdfWriter()
+    page = ow.add_blank_page(width=612, height=792)
+
+    def text(x, y, size, value):
+        esc = value.encode("latin-1").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        ops.append(f"BT /F1 {size} Tf {x:.2f} {y:.2f} Td ({esc}) Tj ET")
+
+    try:
+        name.encode("latin-1")
+        text(_C_NAME[0], _C_NAME[1], 12, name)
+    except UnicodeEncodeError:
+        # A name the built-in PDF font cannot write (e.g. Korean): the browser sent it as a small picture.
+        size = _jpeg_size(name_jpeg or b"")
+        if not size:
+            raise ValueError("name image missing")
+        img = StreamObject()
+        img._data = name_jpeg
+        img.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"),
+                    NameObject("/Width"): NumberObject(size[0]), NameObject("/Height"): NumberObject(size[1]),
+                    NameObject("/ColorSpace"): NameObject("/DeviceRGB"), NameObject("/BitsPerComponent"): NumberObject(8),
+                    NameObject("/Filter"): NameObject("/DCTDecode")})
+        xobjects[NameObject("/Nm")] = ow._add_object(img)
+        h = 16.0
+        w = min(280.0, h * size[0] / max(1, size[1]))
+        ops.append(f"q {w:.2f} 0 0 {h:.2f} {_C_NAME[0]:.2f} {_C_NAME[1] - 3:.2f} cm /Nm Do Q")
+
+    text(_C_DATE[0], _C_DATE[1], 11, date)
+
+    # person obtaining consent: the researcher's signature picture and the same date
+    try:
+        rs = CONSENT_RESEARCHER_SIG.read_bytes()
+    except OSError:
+        rs = b""
+    rsz = _jpeg_size(rs)
+    if rsz:
+        rimg = StreamObject()
+        rimg._data = rs
+        rimg.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Image"),
+                     NameObject("/Width"): NumberObject(rsz[0]), NameObject("/Height"): NumberObject(rsz[1]),
+                     NameObject("/ColorSpace"): NameObject("/DeviceRGB"), NameObject("/BitsPerComponent"): NumberObject(8),
+                     NameObject("/Filter"): NameObject("/DCTDecode")})
+        xobjects[NameObject("/Rs")] = ow._add_object(rimg)
+        rx, ry, rh = _C_RSIG
+        rw = rh * rsz[0] / max(1, rsz[1])
+        # multiply: the picture's white background leaves the form's line and labels visible
+        ops.append(f"q /GM gs {rw:.2f} 0 0 {rh:.2f} {rx:.2f} {ry - 0.30 * rh:.2f} cm /Rs Do Q")
+        text(_C_RDATE[0], _C_RDATE[1], 11, date)
+
+    # signature: the strokes drawn on screen (x, y in units of the pad's width, y down), fitted into the box
+    pts = [pt for st in strokes for pt in st]
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    bx, by, bw, bh = _C_SIG
+    k = min(bw / max(x1 - x0, 1e-6), bh / max(y1 - y0, 1e-6))
+    ops.append("q 0 0 0 RG 1.2 w 1 J 1 j")
+    for st in strokes:
+        seg = [f"{bx + (px - x0) * k:.2f} {by + (y1 - py) * k:.2f}" for px, py in st]
+        if len(seg) == 1:
+            seg.append(seg[0])
+        ops.append(seg[0] + " m " + " ".join(q + " l" for q in seg[1:]) + " S")
+    ops.append("Q")
+
+    stream = DecodedStreamObject()
+    stream.set_data("\n".join(ops).encode("latin-1"))
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica"),
+                             NameObject("/Encoding"): NameObject("/WinAnsiEncoding")})
+    res = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): ow._add_object(font)})})
+    if xobjects:
+        res[NameObject("/XObject")] = xobjects
+    res[NameObject("/ExtGState")] = DictionaryObject({NameObject("/GM"): DictionaryObject(
+        {NameObject("/Type"): NameObject("/ExtGState"), NameObject("/BM"): NameObject("/Multiply")})})
+    page[NameObject("/Resources")] = res
+    page[NameObject("/Contents")] = ow._add_object(stream)
+    buf = BytesIO()
+    ow.write(buf)
+
+    overlay = PdfReader(BytesIO(buf.getvalue())).pages[0]
+    out = PdfWriter()
+    out.append(PdfReader(str(CONSENT_PDF)))
+    out.pages[len(out.pages) - 1].merge_page(overlay)
+    res_buf = BytesIO()
+    out.write(res_buf)
+    return res_buf.getvalue()
+
+
+@app.route("/save_consent", methods=["POST"])
+def save_consent():
+    data = request.json or {}
+    name = " ".join(str(data.get("name", "")).split())[:80]
+    date = str(data.get("date", "")).strip()
+    ep_id = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("episode_id", "")))[:64]
+    strokes_in = data.get("strokes") or []
+    if not name or not ep_id or not re.fullmatch(r"\d{2}/\d{2}/\d{4}", date):
+        return {"ok": False, "error": "Need name, episode_id and date (mm/dd/yyyy)."}, 400
+    strokes = []
+    try:
+        for st in strokes_in[:400]:
+            pts = [(float(p[0]), float(p[1])) for p in st[:4000]]
+            pts = [(x, y) for x, y in pts if -1 <= x <= 3 and -1 <= y <= 3]
+            if pts:
+                strokes.append(pts)
+    except (TypeError, ValueError, IndexError):
+        return {"ok": False, "error": "Bad signature data."}, 400
+    if sum(len(st) for st in strokes) < 8:
+        return {"ok": False, "error": "The signature is empty."}, 400
+    name_jpeg = None
+    img = str(data.get("name_image") or "")
+    if img.startswith("data:image/jpeg;base64,") and len(img) < 400000:
+        import base64
+        try:
+            name_jpeg = base64.b64decode(img.split(",", 1)[1])
+        except Exception:
+            name_jpeg = None
+    try:
+        pdf = _signed_consent_pdf(name, date, strokes, name_jpeg)
+        CONSENT_DIR.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:40] or "participant"
+        fname = f"consent_{safe_name}_{date[6:]}{date[:2]}{date[3:5]}_{ep_id}.pdf"
+        for old in CONSENT_DIR.glob(f"consent_*_{ep_id}.pdf"):   # signed again in the same session: keep the latest
+            old.unlink()
+        (CONSENT_DIR / fname).write_bytes(pdf)
+        with (CONSENT_DIR / "index.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"name": name, "date": date, "episode_id": ep_id, "file": fname,
+                                "saved_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+                               ensure_ascii=False) + "\n")
+    except Exception as e:
+        return {"ok": False, "error": f"consent save failed: {e}"}, 500
+    return {"ok": True, "copy_url": f"/consent_copy/{ep_id}"}
+
+
+@app.route("/consent_copy/<ep_id>", methods=["GET"])
+def consent_copy(ep_id: str):
+    """The participant's own signed copy (the session id is a random UUID known only to that browser)."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", ep_id)[:64]
+    files = sorted(CONSENT_DIR.glob(f"consent_*_{safe}.pdf")) if safe and CONSENT_DIR.exists() else []
+    if not files:
+        abort(404)
+    return send_file(files[-1], mimetype="application/pdf", as_attachment=True, download_name="consent_form_signed.pdf")
+
+
 @app.route("/retrain", methods=["POST"])
 def retrain():
     """Re-run ml/train_ours.py (auto-discovers all training data) and reload the deploy predictor."""

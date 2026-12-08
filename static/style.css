@@ -1056,3 +1056,65 @@ body.m .sv-b { border-color: rgba(255,255,255,.35); }
 #options[data-step="A"] table.ab tfoot .a, #options[data-step="B"] table.ab tfoot .b { box-shadow: inset 3px 0 0 var(--stage1), inset -3px 0 0 var(--stage1), inset 0 -3px 0 var(--stage1); }
 #options[data-step="A"] table.ab thead .a::after, #options[data-step="B"] table.ab thead .b::after { background: var(--stage1); color: var(--on-stage1); }
 @keyframes abPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(212,162,127,.6); } 50% { box-shadow: 0 0 0 9px rgba(212,162,127,0); } }
+/* ------------------------------------------------------------------ consent screens (key information, full form, signature) */
+#consentGate { z-index: 120; align-items: flex-start; }
+#consentGate .gate-card.cn { width: min(760px, 100%); text-align: left; margin: auto; }
+.cn-sub { color: var(--d-muted); font-size: 16px; line-height: 1.45; margin: 0 0 14px; }
+.cn-sub a, .cn-copy { color: var(--stage1); }
+.cn-cards { display: grid; gap: 10px; margin-bottom: 14px; }
+.cn-cards .ov-sec { padding: 14px 16px; border-radius: 14px; }
+.cn-cards h3, .cn-doc h3 { font-family: var(--t-sans); font-size: 17px; font-weight: 700; margin: 0 0 6px; }
+.cn-cards p { margin: 0; font-size: 16px; line-height: 1.5; color: var(--d-text); }
+/* key information: one sentence per line, key phrase in the base tan */
+.cn-cards ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.cn-cards li { position: relative; padding-left: 16px; font-size: 16px; line-height: 1.4; color: var(--d-text); }
+.cn-cards li::before { content: ""; position: absolute; left: 0; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--stage1); }
+.cn-cards li b { color: var(--stage1); font-weight: 700; }
+.cn-cards h3 { color: var(--d-muted); font-size: 14px; letter-spacing: .02em; margin-bottom: 8px; }
+@media (min-width: 700px) { .cn-cards { grid-template-columns: 1fr 1fr; } .cn-cards .cn-wide { grid-column: 1 / -1; } }
+.cn-doc { background: #FAF9F5; color: #1F1E1D; border-radius: 14px; padding: 18px 20px; overflow-y: auto;
+  max-height: min(56vh, 620px); font-size: 16px; line-height: 1.55; margin-bottom: 14px; -webkit-overflow-scrolling: touch; }
+.cn-doc h3 { margin: 16px 0 4px; text-decoration: underline; }
+.cn-doc p { margin: 0 0 8px; } .cn-doc ul { margin: 0 0 8px; padding-left: 22px; } .cn-doc li { margin-bottom: 4px; }
+.cn-doc .cn-c { text-align: center; }
+.cn-row { display: flex; gap: 10px; align-items: stretch; }
+.cn-row .gate-go { flex: 1; margin: 0; }
+.cn-back, .cn-clear { font: inherit; font-family: var(--t-sans); background: transparent; color: var(--d-text);
+  border: 1px solid rgba(250,249,245,.28); border-radius: 14px; padding: 0 18px; cursor: pointer; font-size: 16px; }
+.cn-clear { padding: 4px 12px; font-size: 14px; border-radius: 999px; }
+#consentGate .gate-go:disabled { opacity: .45; cursor: default; }
+.cn-fields { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 12px; }
+.cn-f { background: var(--d-surface); border: 1px solid var(--d-line); border-radius: 12px; padding: 10px 14px; min-width: 0; }
+.cn-f span { display: block; font-size: 13px; color: var(--d-muted); margin-bottom: 2px; }
+.cn-f b { font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+/* researcher line under the pad: the signature picture is dark ink on white, shown as light ink on the card */
+.cn-res { margin: 0 0 10px; }
+.cn-res img { display: block; height: 60px; margin: -14px 0 -12px -6px; filter: invert(1); mix-blend-mode: screen; }   /* the picture has empty space above and below the name */
+.cn-padhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; color: var(--d-muted); margin-bottom: 6px; }
+#cnPad { display: block; width: 100%; height: 170px; background: #fff; border-radius: 12px; touch-action: none; cursor: crosshair; margin-bottom: 10px; }
+.cn-err { color: #F0A090; font-size: 15px; min-height: 0; margin-bottom: 6px; }
+.cn-decline { display: block; margin: 12px auto 0; background: none; border: 0; color: var(--d-muted); text-decoration: underline;
+  font: inherit; font-size: 15px; cursor: pointer; }
+.cn-copy { display: block; text-align: center; font-size: 18px; margin: 4px 0 16px; }
+#cnDeclined .cn-back { padding: 12px 18px; }
+@media (max-height: 460px) {
+  #consentGate { padding: 10px 20px; }
+  .cn-doc { max-height: 46vh; padding: 12px 14px; font-size: 15px; }
+  #cnPad { height: 110px; } .cn-sub { font-size: 14px; margin-bottom: 8px; }
+  .cn-cards { grid-template-columns: 1fr 1fr; } .cn-cards li { font-size: 14px; line-height: 1.3; } .cn-cards ul { gap: 4px; } .cn-cards h3 { font-size: 13px; margin-bottom: 4px; }
+  .cn-f { padding: 6px 12px; } .cn-f b { font-size: 16px; } .cn-fields { margin-bottom: 8px; }
+  /* sign step fits one landscape phone screen: no title, lower pad, "I do not agree" beside the buttons */
+  #cnSign { position: relative; }
+  #cnSign .gate-title { display: none; } #cnSign .stage-head { margin-bottom: 4px; }
+  #cnSign .cn-sub { font-size: 13px; line-height: 1.3; margin-bottom: 6px; }
+  #cnSign .cn-f { display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; } #cnSign .cn-f span { margin: 0; }
+  #cnSign .cn-padhead { margin-bottom: 4px; }
+  #cnPad { height: 88px; margin-bottom: 6px; }
+  #cnSign .cn-res { margin-bottom: 6px; } .cn-res img { height: 38px; margin: -10px 0 -10px -4px; align-self: center; }
+  #cnSign .cn-row .gate-go, #cnSign .cn-back { padding-top: 8px; padding-bottom: 8px; }
+  #cnSign .cn-row { margin-right: 130px; }
+  #cnSign .cn-decline { position: absolute; right: 0; bottom: 0; margin: 0; width: 120px; height: 40px; }
+}
+@media (max-height: 340px) { #cnPad { height: 70px; } }
+/* The time panel and the debug button do not float over the consent screens (admin Back / Skip stay). */
+body:has(#consentGate.show) #limitPanel, body:has(#consentGate.show) #debugBtn { display: none !important; }
