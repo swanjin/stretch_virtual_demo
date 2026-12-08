@@ -967,3 +967,9 @@ body #limitPanel .lp-fill:not([style]) { background: var(--stage1); }
 #voiceDock .vd-label:empty { display: none; }
 /* The phone layout's label rule outranked the "Your turn" colour, so the cue label stayed dark there. */
 body.m #voiceDock.your-turn .vd-label, #voiceDock.your-turn .vd-label { background: var(--accent); color: var(--on-accent); }
+/* Phone held sideways: the four Stage 2 steps did not fit the height (the button fell below the screen),
+   so they go in two columns there (1-2 | 3-4). Upright phones and PCs keep the single vertical list. */
+@media (max-height: 460px) and (min-width: 600px) {
+  #gateStage2 .ov-list { columns: 2; column-gap: 32px; }
+  #gateStage2 .ov-list li { break-inside: avoid; }
+}
