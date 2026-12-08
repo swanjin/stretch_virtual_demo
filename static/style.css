@@ -585,15 +585,7 @@ body.m table.ab .btn { padding: 8px 10px; font-size: 14px; }
 .ov-list li { margin: 0 0 6px; }
 .ov-list b { display: block; font-size: 14px; }
 .ov-list span { color: rgba(255,255,255,.65); }
-.ov-thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.ov-thumbs.one { grid-template-columns: minmax(0, 1fr); }
-.ov-thumbs figure { margin: 0; min-width: 0; }
-.ov-thumbs img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #222; }
-.ov-thumbs figcaption { font-size: 11px; line-height: 1.25; margin-top: 4px; color: rgba(255,255,255,.85); }
-.ov-thumbs figcaption b { color: #5DCAA5; margin-right: 3px; }
-.ov-thumbs.one figcaption b { color: #EF9F27; }
 @media (min-width: 700px) { .ov-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); } }
-@media (max-width: 520px) { .ov-thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-height: 460px) { .gate-card.ov .gate-title { font-size: 17px; } .ov-grid { margin: 8px 0 10px; gap: 10px; }
   .ov-sec { padding: 9px; } .ov-list { font-size: 12px; } .gate-card.ov .gate-go { padding: 10px; } }
 
@@ -636,7 +628,6 @@ body.m .left > div:has(> #skipBtn) { top: calc(42px + env(safe-area-inset-top));
 .ov-note { font-size: 18px; }
 .ov-list { font-size: 16px; padding-left: 24px; }
 .ov-list b { font-size: 19px; }
-.ov-thumbs figcaption { font-size: 15px; margin-top: 6px; }
 #stageCard .sc { padding: 28px 40px; max-width: min(680px, 92%); }
 #stageCard .sc-title { font-size: 36px; }
 #stageCard .sc-sub { font-size: 20px; }
@@ -655,7 +646,7 @@ body.m table.ab thead span { font-size: 15px; }
 body.m table.ab .btn { font-size: 18px; padding: 12px 10px; }
 @media (max-height: 460px) {
   .gate-card.ov .gate-title { font-size: 22px; } .gate-card.ov .gate-go { font-size: 17px; padding: 11px; }
-  .ov-note { font-size: 15px; } .ov-list { font-size: 14px; } .ov-list b { font-size: 16px; } .ov-thumbs figcaption { font-size: 13px; }
+  .ov-note { font-size: 15px; } .ov-list { font-size: 14px; } .ov-list b { font-size: 16px; }
   #stageCard .sc-title { font-size: 28px; } #stageCard .sc-sub { font-size: 17px; }
   body.m #options .panel-title { font-size: 17px; margin: 0 0 6px !important; }
   body.m table.ab { font-size: 16px; } body.m table.ab th, body.m table.ab td { padding: 4px 12px; }
@@ -675,7 +666,6 @@ body.m .left > div:has(> #skipBtn) { top: calc(50px + env(safe-area-inset-top));
 .ov-note { font-size: 22px; }
 .ov-list { font-size: 19px; padding-left: 28px; }
 .ov-list b { font-size: 23px; }
-.ov-thumbs figcaption { font-size: 18px; }
 #stageCard .sc { padding: 34px 48px; max-width: min(820px, 94%); }
 #stageCard .sc-title { font-size: 46px; }
 #stageCard .sc-sub { font-size: 25px; }
@@ -696,7 +686,7 @@ body.m table.ab .btn { font-size: 22px; padding: 14px 10px; }
   .stage-chip { font-size: 15px; padding: 6px 12px; } body.m .left .meta { font-size: 15px; }
   body.m .left > div:has(> #skipBtn) { top: calc(40px + env(safe-area-inset-top)); }
   .gate-card.ov .gate-title { font-size: 26px; } .gate-card.ov .gate-go { font-size: 19px; padding: 12px; }
-  .ov-note { font-size: 17px; } .ov-list { font-size: 16px; } .ov-list b { font-size: 18px; } .ov-thumbs figcaption { font-size: 14px; }
+  .ov-note { font-size: 17px; } .ov-list { font-size: 16px; } .ov-list b { font-size: 18px; }
   #stageCard .sc { padding: 22px 30px; } #stageCard .sc-title { font-size: 34px; } #stageCard .sc-sub { font-size: 20px; }
   body.m #options { padding: 10px 12px; }
   body.m #options .panel-title { font-size: 20px; margin: 0 0 6px !important; }
@@ -810,8 +800,7 @@ body.m:not(:has(.gate.show)) #adminNav { top: calc(62px + env(safe-area-inset-to
 @media (min-width: 700px) { .ov-grid.s2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; } }
 .ov-grid.s2 .ov-list { margin-bottom: 0; }
 .ov-grid.s2 .ov-list li { margin-bottom: 10px; }
-.ov-grid.s2 .ov-thumbs figcaption { font-size: 14px; }
-@media (max-height: 460px) { .ov-grid.s2 .ov-list li { margin-bottom: 4px; } .ov-grid.s2 .ov-thumbs figcaption { font-size: 12px; } }
+@media (max-height: 460px) { .ov-grid.s2 .ov-list li { margin-bottom: 4px; } }
 
 /* ------------------------------------------------------------------ unified: one look for every stage screen.
    Stage 1 = amber chip, Stage 2 = green chip, everywhere (first screen, practice cards, main-tour card, progress line).
@@ -821,8 +810,6 @@ body.m:not(:has(.gate.show)) #adminNav { top: calc(62px + env(safe-area-inset-to
 .stage-head { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 10px; }
 .stage-sub { font-size: 17px; font-weight: 600; color: rgba(255,255,255,.72); }
 .gate-step { color: rgba(255,255,255,.72); }
-.ov-thumbs figcaption b { color: #39d98a; }
-.ov-thumbs.one figcaption b { color: #EF9F27; }
 .gate-card.wide .stage-head .stage-chip { font-size: 15px; padding: 6px 12px; }
 .gate-card.wide .stage-sub { font-size: 14px; }
 @media (max-height: 460px) { .stage-head { margin-bottom: 6px; } .stage-sub { font-size: 14px; } }
@@ -887,8 +874,6 @@ table.ab .a .btn:hover:not(:disabled), table.ab .b .btn:hover:not(:disabled) { b
 .stage-chip { font-weight: 700; letter-spacing: .01em; }
 .stage-chip.practice { background: var(--stage1); color: var(--on-stage1); }
 .stage-chip.tour { background: var(--stage2); color: var(--on-stage2); }
-.ov-thumbs figcaption b { color: var(--stage2-soft); }
-.ov-thumbs.one figcaption b { color: var(--stage1); }
 .stage-sub, .gate-step { color: var(--d-muted); }
 
 /* ---- gates (dark) */
@@ -902,7 +887,6 @@ button.gate-st { background: var(--d-text); color: var(--l-text); }
 .gate-row.bad .gate-st { background: var(--bad-bg); color: var(--bad); }
 .gate-go { background: var(--accent); color: var(--on-accent); border-radius: 14px; font-weight: 600; }
 .gate-go:hover:not(:disabled) { background: var(--accent-hover); }
-.ov-thumbs img { border-radius: 10px; background: var(--d-raised); }
 .pr-steps li.pr-now::before { background: var(--d-text); color: var(--l-text); }
 .pr-steps li.pr-done::before { background: var(--ok-bg); color: var(--ok); }
 .pr-result.ok { color: var(--ok); } .pr-result.bad { color: var(--bad); }
@@ -964,14 +948,9 @@ body:not(.m) #options .panel-title { font-size: 21px; }
 body:not(.m) #options[data-step] table.ab thead th::after { float: none; display: inline-block; margin-left: 8px; vertical-align: middle; }
 /* Stage 1 and Stage 2 share one chip colour (the Stage 1 sand). */
 .stage-chip.tour { background: var(--stage1); color: var(--on-stage1); }
-.ov-thumbs figcaption b { color: var(--stage1); }
 /* Mic check: finished rows ("✓ Allowed", "✓ Ready") use the stage chip colour. */
 .gate-row.ok .gate-st, .gate-row.ok button.gate-st { background: var(--stage1); color: var(--on-stage1); opacity: 1; }
 .gate-row.ok .gate-ic { background: rgba(212,162,127,.22); color: var(--stage1); }
-/* Picture captions: the label (stop number or "Practice") sits in its own small box, apart from the place name. */
-.ov-thumbs figcaption { display: flex; align-items: baseline; gap: 8px; }
-.ov-thumbs figcaption b { flex: none; margin: 0; padding: 1px 7px; border-radius: 6px; font-weight: 700;
-  background: rgba(212,162,127,.18); color: var(--stage1); }
 /* No green left: Mimi-is-talking button is neutral grey (not pressable), time bar uses the Stage 1 tan (set in app.js). */
 #voiceDock[data-state="locked"] .vd-btn { background: #5E5D59; color: var(--d-text); }
 body #limitPanel .lp-fill:not([style]) { background: var(--stage1); }
