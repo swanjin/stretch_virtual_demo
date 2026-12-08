@@ -1044,3 +1044,15 @@ body.m .sv-b { border-color: rgba(255,255,255,.35); }
 /* Main tour: one-line reminder of each persona under its name on the button. */
 .ab-desc { display: block; margin-top: 6px; font-family: var(--t-sans); font-size: 15px; font-weight: 400; line-height: 1.3; opacity: .92; }
 @media (max-height: 460px) { .ab-desc { font-size: 13px; margin-top: 4px; } }
+/* Persona box, one tone for practice and main tour: buttons in the Stage 1 tan (the strong accent orange on two
+   large buttons was too heavy), the accent orange of the Next / Start buttons on hover / press (the one strong colour of the app). Same tan for the practice frame, its
+   "Listen now" tag, the pulse, and the Continue button of the ratings. */
+#options table.ab .a .btn, #options table.ab .b .btn, #options #svGo { background: var(--stage1); color: var(--on-stage1); }
+#options table.ab .a .btn:hover:not(:disabled), #options table.ab .b .btn:hover:not(:disabled), #options #svGo:hover:not(:disabled),
+#options table.ab .a .btn:active:not(:disabled), #options table.ab .b .btn:active:not(:disabled), #options #svGo:active:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+#options table.ab .btn .ab-badge { border-color: currentColor; color: inherit; }
+#options[data-step="A"] table.ab .a, #options[data-step="B"] table.ab .b { box-shadow: inset 3px 0 0 var(--stage1), inset -3px 0 0 var(--stage1); }
+#options[data-step="A"] table.ab thead .a, #options[data-step="B"] table.ab thead .b { box-shadow: inset 3px 0 0 var(--stage1), inset -3px 0 0 var(--stage1), inset 0 3px 0 var(--stage1); }
+#options[data-step="A"] table.ab tfoot .a, #options[data-step="B"] table.ab tfoot .b { box-shadow: inset 3px 0 0 var(--stage1), inset -3px 0 0 var(--stage1), inset 0 -3px 0 var(--stage1); }
+#options[data-step="A"] table.ab thead .a::after, #options[data-step="B"] table.ab thead .b::after { background: var(--stage1); color: var(--on-stage1); }
+@keyframes abPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(212,162,127,.6); } 50% { box-shadow: 0 0 0 9px rgba(212,162,127,0); } }
