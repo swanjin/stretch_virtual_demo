@@ -403,6 +403,8 @@ def save_persona_datapoint():
                   # visitor turns BEFORE this stop's choice = exactly the model input for this label
                   "visitor_turns": data.get("visitor_turns"),
                   "label": data["label"], "predicted_label": data.get("predicted_label"),
+                  # 1-7 self-reports asked right before this stop's persona box (None if skipped)
+                  "interest": _likert(data.get("interest")), "fatigue": _likert(data.get("fatigue")),
                   "created_at": created_at}
     try:
         # PER-SESSION FILE: each browser session (unique episode_id UUID) writes ONLY its own file
@@ -436,6 +438,55 @@ def save_persona_datapoint():
     except Exception as e:
         return {"ok": False, "error": f"persist failed: {e}"}, 500
 
+    return {"ok": True, "created_at": created_at}
+
+
+def _likert(v):
+    """A 1-7 rating, or None."""
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return None
+    return v if 1 <= v <= 7 else None
+
+
+@app.route("/save_stop_rating", methods=["POST"])
+def save_stop_rating():
+    """Interest / tiredness ratings asked before each persona box (practice stop included).
+    Stored in the session file under "ratings", one entry per stop."""
+    data = request.json or {}
+    if str(data.get("mode", "research")).lower() != "research":
+        return {"ok": False, "error": "Ratings are only saved in research mode."}, 403
+    interest, fatigue = _likert(data.get("interest")), _likert(data.get("fatigue"))
+    if not data.get("episode_id") or not data.get("stop_name") or interest is None or fatigue is None:
+        return {"ok": False, "error": "Need episode_id, stop_name, interest (1-7) and fatigue (1-7)."}, 400
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entry = {"stop_id": data.get("stop_id"), "stop_name": data["stop_name"],
+             "practice": bool(data.get("practice")), "modality": data.get("modality", "unknown"),
+             "interest": interest, "fatigue": fatigue, "created_at": created_at}
+    try:
+        ep_id = data["episode_id"]
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
+        sess_dir = DATA_DIR / "sessions"
+        sess_dir.mkdir(exist_ok=True)
+        path = sess_dir / f"web_episodes_{safe_id}.json"
+        ep = None
+        if path.exists():
+            try:
+                ep = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            ep = {"episode_id": ep_id,
+                  "user_name": data.get("user_name", f"web_user_{str(ep_id)[:8]}"),
+                  "user_profile": data.get("user_profile", "Collected from web UI session"),
+                  "stops": []}
+        ratings = [r for r in ep.get("ratings", []) if r.get("stop_name") != entry["stop_name"]]
+        ratings.append(entry)
+        ep["ratings"] = ratings
+        path.write_text(json.dumps(ep, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        return {"ok": False, "error": f"persist failed: {e}"}, 500
     return {"ok": True, "created_at": created_at}
 
 

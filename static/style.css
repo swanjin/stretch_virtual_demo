@@ -970,8 +970,8 @@ body.m #voiceDock.your-turn .vd-label, #voiceDock.your-turn .vd-label { backgrou
 /* Phone held sideways: the four Stage 2 steps did not fit the height (the button fell below the screen),
    so they go in two columns there (1-2 | 3-4). Upright phones and PCs keep the single vertical list. */
 @media (max-height: 460px) and (min-width: 600px) {
-  #gateStage2 .ov-list { columns: 2; column-gap: 32px; }
-  #gateStage2 .ov-list li { break-inside: avoid; }
+  #gateStage2 .ov-list, #gateChill .ov-list { columns: 2; column-gap: 32px; }
+  #gateStage2 .ov-list li, #gateChill .ov-list li { break-inside: avoid; }
 }
 /* Small phone held sideways (height 400px or less): tighter spacing so the practice card and the Stage 2 card
    fit without scrolling; both lists in two columns from 500px wide. */
@@ -1000,3 +1000,47 @@ body.m #voiceDock.your-turn .vd-label, #voiceDock.your-turn .vd-label { backgrou
   #gateStage2 .ov-list span, #gateChill .ov-list span { font-size: 17px; }
   #gateStage2 .ov-note, #gateChill .ov-note { margin-bottom: 6px; }
 }
+/* ------------------------------------------------------------------ per-stop ratings (shown in the persona box, before the choice) */
+#stopSurvey { display: none; }
+#options[data-view="survey"] #stopSurvey { display: block; }
+#options[data-view="survey"] table.ab { display: none; }
+.sv-q { margin: 0 0 14px; }
+.sv-text { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+.sv-scale { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.sv-b { font: inherit; font-size: 18px; font-weight: 700; padding: 12px 0; border-radius: 10px; cursor: pointer;
+  background: transparent; color: inherit; border: 1px solid rgba(128,128,128,.5); }
+.sv-b:hover { border-color: var(--stage1); }
+.sv-b.on { background: var(--stage1); color: var(--on-stage1); border-color: var(--stage1); }
+.sv-ends { display: flex; justify-content: space-between; font-size: 14px; opacity: .7; margin-top: 4px; }
+#svGo { display: block; width: 100%; padding: 14px 10px; font-size: 18px; margin-top: 2px; }
+#svGo:disabled { opacity: .45; cursor: default; }
+body.m #options[data-view="survey"] { width: min(720px, calc(100% - 24px)); }
+@media (max-height: 460px) {
+  .sv-q { margin-bottom: 6px; } .sv-text { font-size: 15px; margin-bottom: 4px; }
+  .sv-b { padding: 6px 0; font-size: 15px; } .sv-ends { font-size: 12px; margin-top: 2px; }
+  #svGo { padding: 9px; font-size: 16px; }
+  body.m #options[data-view="survey"] .panel-title { display: none; }
+}
+/* Sideways phone: the two questions side by side, so the box stays low over the video. */
+@media (max-height: 460px) and (min-width: 500px) {
+  #stopSurvey { display: none; }
+  #options[data-view="survey"] #stopSurvey { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+  #svGo { grid-column: 1 / -1; }
+}
+body.m #stopSurvey { color: var(--d-text); }
+body.m .sv-b { border-color: rgba(255,255,255,.35); }
+/* Five steps on the Stage 2 card (Rate added): smaller step text on the shortest sideways phones. */
+@media (max-height: 340px) {
+  #gateStage2 .ov-list span, #gateChill .ov-list span { font-size: 13px; }
+  #gateStage2 .ov-list b, #gateChill .ov-list b { font-size: 15px; }
+  .gate-card.ov .ov-note { font-size: 14px; }
+  #gateStage2 .ov-list li, #gateChill .ov-list li { margin-bottom: 2px; }
+}
+@media (max-height: 400px) {
+  #gateStage2 .ov-note { display: none; }
+  #gateStage2 .ov-list span { font-size: 13px; }
+  #gateStage2 .ov-list li { margin-bottom: 2px; }
+}
+/* Main tour: one-line reminder of each persona under its name on the button. */
+.ab-desc { display: block; margin-top: 6px; font-family: var(--t-sans); font-size: 15px; font-weight: 400; line-height: 1.3; opacity: .92; }
+@media (max-height: 460px) { .ab-desc { font-size: 13px; margin-top: 4px; } }

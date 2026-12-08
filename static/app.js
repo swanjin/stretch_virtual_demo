@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v30-nothumbs";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v32-abdesc";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -49,6 +49,7 @@
     awaitingArrivalUtterance: false, // video ended; A/B waits until the visitor reacts
     arrivalStop: null,               // the stop we arrived at (A/B is generated for it)
     latestLabel: "B",      // last chosen/predicted persona (drives walking style)
+    ratings: {},           // stop name -> { interest, fatigue } (1-7), asked before each persona box
     personaChosen: false,  // true once the FIRST A/B choice is made (neutral style before that)
     phase: "pretour",      // "pretour" | "walking" | "arrival" | "qa" — gates web search (qa only)
     tourOver: false,       // End Tour clicked at the final stop
@@ -750,6 +751,7 @@
       if (speaking) { dbg("skip: persona line cut short"); return; }   // its own flow goes on (B box / Q&A)
       if (boxOpen() && S._pending) {
         const P = S._pending;
+        if (P.survey) { dbg("skip: ratings skipped (" + P.name + ")"); openPersonaBox(); return; }
         if (P.practice && P.next === "A") { dbg("skip: practice A -> B"); P.next = "B"; setOptionsUI("B"); return; }
         dbg("skip: persona box closed without a choice (" + P.name + ")");
         closeBox(); skipToNextStop();
@@ -888,27 +890,88 @@
       // Research: present the PERSONA CHOICE immediately (static cards — the utterance is
       // NOT shown yet) and generate both utterances in the BACKGROUND so a pick reveals
       // the chosen line with minimal latency.
+      // First the two ratings (interest in this spot, tiredness), then the persona box. Both lines are
+      // generated in the background meanwhile.
       const practice = isPractice(name);
-      setOptionsUI(practice ? "A" : null);
+      S._pending = { name, gen: generateChoice(name, recentUser), practice, next: "A", busy: false, survey: true };
+      showSurvey();
       els.options.style.display = "block";
       els.chat.scrollTop = els.chat.scrollHeight;
-      S._pending = { name, gen: generateChoice(name, recentUser), practice, next: "A", busy: false };
     }
+  }
+
+  // ---------------------------------------------------------------- per-stop ratings (before the persona box)
+  // Two 7-point items in the same box as the persona choice: interest in this spot and tiredness right now.
+  // Asked at the practice stop too. Saved at once (/save_stop_rating) and again with the stop's label.
+  const SV = { vals: {} };
+  (function initSurvey() {
+    const box = $("stopSurvey"); if (!box) return;
+    box.querySelectorAll(".sv-q").forEach((q) => {
+      const scale = q.querySelector(".sv-scale");
+      for (let v = 1; v <= 7; v++) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "sv-b"; b.textContent = String(v);
+        b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false");
+        b.onclick = () => {
+          SV.vals[q.dataset.key] = v;
+          scale.querySelectorAll(".sv-b").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-checked", String(on)); });
+          $("svGo").disabled = !(SV.vals.interest && SV.vals.fatigue);
+        };
+        scale.appendChild(b);
+      }
+    });
+    $("svGo").onclick = () => {
+      const P = S._pending;
+      if (!P || !P.survey || !(SV.vals.interest && SV.vals.fatigue)) return;
+      const r = { interest: SV.vals.interest, fatigue: SV.vals.fatigue };
+      S.ratings[P.name] = r;
+      dbg("ratings " + P.name + ": interest " + r.interest + ", tired " + r.fatigue);
+      saveStopRating(P.name, r, P.practice);
+      openPersonaBox();
+    };
+  })();
+  function showSurvey() {
+    SV.vals = {};
+    const box = $("stopSurvey");
+    if (box) { box.querySelectorAll(".sv-b").forEach((x) => { x.classList.remove("on"); x.setAttribute("aria-checked", "false"); }); $("svGo").disabled = true; }
+    els.options.classList.remove("compact");
+    els.options.dataset.step = "";
+    els.options.dataset.view = "survey";
+    const title = els.options.querySelector(".panel-title");
+    if (title) title.textContent = "Two quick questions before the robot personas";
+  }
+  // Ratings answered (or skipped with the Skip button): show the persona box itself.
+  function openPersonaBox() {
+    const P = S._pending; if (!P) return;
+    P.survey = false;
+    setOptionsUI(P.practice ? "A" : null);
+  }
+  async function saveStopRating(name, r, practice) {
+    try {
+      await fetch("/save_stop_rating", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
+          practice: !!practice, interest: r.interest, fatigue: r.fatigue, user_name: window.APP.rater, modality: INPUT_MODE }),
+      });
+    } catch (e) { console.error("[rating]", e); }
   }
 
   // A/B box modes. null = normal choice. "A"/"B" = practice round: only that guide can be played
   // (A first, then B), so the visitor hears both styles once before the real tour starts.
   const OPT_TITLE = "Choose the robot's persona for this stop";
+  // Main tour: one line under each persona name, built from the four rows of the practice table.
+  const AB_DESC = { A: "Short and direct, with key facts only", B: "Longer and warm, with a story and a light joke" };
   function setOptionsUI(step) {
     const title = els.options.querySelector(".panel-title");
     const btn = { A: els.options.querySelector('button[data-choice="A"]'), B: els.options.querySelector('button[data-choice="B"]') };
     // The comparison table (length, content, tone, humor) is shown in the practice round only.
     // In the main tour the box is just the title and the two buttons.
+    els.options.dataset.view = "";            // leave the ratings view
     els.options.classList.toggle("compact", !step);
     els.options.dataset.step = step || "";   // practice: the column whose turn it is gets a frame (style.css)
     if (!step) {
       if (title) title.textContent = OPT_TITLE;
-      ["A", "B"].forEach((k) => { btn[k].disabled = false; btn[k].style.opacity = ""; btn[k].innerHTML = `<i class="ab-badge">${k}</i>${k === "A" ? "Functional" : "Social"}`; });
+      ["A", "B"].forEach((k) => { btn[k].disabled = false; btn[k].style.opacity = ""; btn[k].innerHTML = `<i class="ab-badge">${k}</i>${k === "A" ? "Functional" : "Social"}<span class="ab-desc">${AB_DESC[k]}</span>`; });
       return;
     }
     if (title) title.textContent = step === "A"
@@ -1018,6 +1081,7 @@
         body: JSON.stringify({
           mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
           transcript, visitor_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
+          interest: (S.ratings[name] || {}).interest, fatigue: (S.ratings[name] || {}).fatigue,
         }),
       });
     } catch (e) { console.error("[save]", e); }

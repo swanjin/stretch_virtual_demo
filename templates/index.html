@@ -98,6 +98,20 @@
                 <td class="b"><button class="btn primary" data-choice="B" type="button">Choose B</button></td></tr>
             </tfoot>
           </table>
+          <!-- Two ratings asked at every stop BEFORE the persona box (interest in the spot, tiredness). Scale buttons are built in app.js. -->
+          <div id="stopSurvey">
+            <div class="sv-q" data-key="interest">
+              <div class="sv-text">How interested are you in this spot?</div>
+              <div class="sv-scale" role="radiogroup" aria-label="Interest in this spot, 1 to 7"></div>
+              <div class="sv-ends"><span>Not at all</span><span>Very interested</span></div>
+            </div>
+            <div class="sv-q" data-key="fatigue">
+              <div class="sv-text">How tired are you right now?</div>
+              <div class="sv-scale" role="radiogroup" aria-label="Tiredness right now, 1 to 7"></div>
+              <div class="sv-ends"><span>Not at all</span><span>Very tired</span></div>
+            </div>
+            <button id="svGo" class="btn primary" type="button" disabled>Continue</button>
+          </div>
         </div>
 
         <div id="exitArea" style="display:none;margin-top:14px;text-align:center;">
@@ -140,7 +154,8 @@
           <div class="ov-note">The practice at Chill Space goes in this order.</div>
           <ol class="ov-list">
             <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
-            <li><b>Listen</b><span>When you arrive, the robot describes the spot twice: as persona A, then as persona B.</span></li>
+            <li><b>Rate</b><span>When you arrive, rate your interest in the spot and how tired you are.</span></li>
+            <li><b>Listen</b><span>Then the robot describes the spot twice: as persona A, then as persona B.</span></li>
             <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
           </ol>
         </section>
@@ -158,7 +173,8 @@
           <div class="ov-note">Every stop goes in this order.</div>
           <ol class="ov-list">
             <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
-            <li><b>Choose</b><span>When you arrive, choose which robot persona you want as your tour guide: A or B.</span></li>
+            <li><b>Rate</b><span>When you arrive, rate your interest in the spot and how tired you are.</span></li>
+            <li><b>Choose</b><span>Then choose which robot persona you want as your tour guide: A or B.</span></li>
             <li><b>Listen</b><span>The robot describes the spot as that persona.</span></li>
             <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
           </ol>
