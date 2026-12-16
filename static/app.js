@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v100-slow-net-lighter-video";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v102-slow-under-3mbps";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   // Order of the two personas on the screen, counterbalanced between participants (set by the server, app.py
@@ -997,11 +997,40 @@
   }
   // Connection check: the speed of the first seconds of the first fetch. Below NET_SLOW_MBPS the app changes to the
   // lighter videos and says so (NET_SLOW_MODE "auto"), or asks the visitor which set to use ("ask", ?slowmode=ask).
-  const NET_SLOW_MBPS = parseFloat(new URLSearchParams(location.search).get("netslow")) || 1;   // ?netslow=9999 shows the notice (test)
+  // 3 = the bit rate of the full-quality videos: under it they cannot come in as fast as they play.
+  const NET_SLOW_MBPS = parseFloat(new URLSearchParams(location.search).get("netslow")) || 3;   // ?netslow=9999 shows the notice (test)
   const NET_SAMPLE_MS = 6000;
   const NET_SLOW_MODE = new URLSearchParams(location.search).get("slowmode") === "ask" ? "ask" : "auto";
   let _netMbps = null;           // measured speed, null until the first measurement
   let _netChecked = false;
+  // "Internet speed" card (#gateNet, shown after the microphone check; ?netcheck=0 skips it). It measures on its own:
+  // up to NET_TEST_MS or NET_TEST_BYTES of the first walk video, not from the cache, with the video queue stopped
+  // meanwhile (it would share the line). Returns Mbps, or null when nothing came.
+  const NET_SCREEN = IS_M && !!document.getElementById("gateNet") && new URLSearchParams(location.search).get("netcheck") !== "0";
+  const NET_TEST_MS = 4000, NET_TEST_BYTES = 8e6;
+  let _netScreenDone = false;
+  async function measureNet() {
+    const held = _vqHold; _vqHold = true;
+    if (_vq) { const j = _vq; _vq = null; try { j.ctl.abort(); } catch (e) {} }
+    const ctl = new AbortController(), t0 = performance.now();
+    const giveUp = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, NET_TEST_MS + 6000);
+    let n = 0, t1 = t0;
+    try {
+      const r = await fetch(`/video/${vidOf(S.seq[0])}?nt=${Date.now()}`, { cache: "no-store", signal: ctl.signal });
+      if (!r.ok || !r.body || !r.body.getReader) throw new Error("HTTP " + r.status);
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        n += value.length; t1 = performance.now();
+        if (t1 - t0 >= NET_TEST_MS || n >= NET_TEST_BYTES) break;
+      }
+    } catch (e) { dbg("speed test stopped: " + (e && e.message)); }
+    clearTimeout(giveUp);
+    try { ctl.abort(); } catch (e) {}
+    _vqHold = held; pumpVideos();
+    return n ? Math.round(n * 8 / Math.max(t1 - t0, 1) / 10) / 100 : null;
+  }
   function netCheck(bytes, ms) {
     if (_netChecked || ms <= 0) return;
     _netChecked = true;
@@ -1011,6 +1040,8 @@
     dbg("connection: " + mbps + " Mbps" + (slow ? " (slow -> " + NET_SLOW_MODE + ")" : ""));
     if (!slow || document.getElementById("netSlow")) return;
     const ask = NET_SLOW_MODE === "ask";
+    // The "Internet speed" card is still ahead and will say it: no banner now (the lighter set starts coming in already).
+    if (NET_SCREEN && !_netScreenDone) { if (!ask) setVideoQuality("lq", "slow connection, before the speed card"); return; }
     if (!ask) setVideoQuality("lq", "slow connection, auto");
     const d = document.createElement("div");
     d.id = "netSlow"; d.setAttribute("role", "alert");
@@ -1394,6 +1425,7 @@
         if (gateVis("gateStage2")) { $("s2Go").click(); return; }
         if (gateVis("gateChill")) { $("chillGo").click(); return; }
         if (gateVis("gateOverview")) { $("ovGo").click(); return; }
+        if (gateVis("gateNet")) { dbg("skip: speed card"); $("netGo").disabled = false; $("netGo").style.display = ""; $("netGo").click(); return; }
         if (gateVis("gatePractice")) { dbg("skip: talk practice"); $("prGo").disabled = false; $("prGo").click(); return; }
         // mic check: the browser's permission prompt cannot be skipped, so press the pending button
         if (!$("gateGo").disabled) $("gateGo").click(); else if (gateVis("gateMic")) $("gateMicBtn").click();
@@ -1442,6 +1474,7 @@
           else if (IN.reopen) { sg.classList.remove("show"); IN.reopen(again); }
           return;
         }
+        if (gateVis("gateNet")) { $("gateNet").style.display = "none"; $("gateCheck").style.display = ""; return; }
         if (gateVis("gatePractice")) { try { stopPractice(); } catch (e) {} $("gatePractice").style.display = "none"; $("gateCheck").style.display = ""; return; }
         if (gateVis("gateCheck") && OV.reopen) OV.reopen();
         return;
@@ -2557,7 +2590,7 @@
     if (S2.pending) return S2.pending;
     const g = $("startGate"), card = $("gateStage2");
     S2.pending = new Promise((resolve) => {
-      ["gateOverview", "gateCheck", "gatePractice", "gateChill", "gateNotes"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+      ["gateOverview", "gateCheck", "gateNet", "gatePractice", "gateChill", "gateNotes"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
       card.style.display = ""; card.scrollTop = 0;
       g.classList.add("show");
       dbg("stage 2 card shown");
@@ -2580,7 +2613,7 @@
   function chillIntro(go) {
     const g = $("startGate"), card = $("gateChill");
     if (!g || !card || !S.practice.size || new URLSearchParams(location.search).get("overview") === "0") { go(); return; }
-    ["gateOverview", "gateCheck", "gatePractice"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+    ["gateOverview", "gateCheck", "gateNet", "gatePractice"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
     card.style.display = ""; card.scrollTop = 0;
     g.classList.add("show");
     // After the practice intro card comes "Before we start" (#gateNotes): how to take the conversation, and the
@@ -2737,7 +2770,7 @@
     let micOK = !needMic, started = false, pausedByRotate = false, practiceOK = false;
     if (!needMic) $("gateMic").style.display = "none";
     if (!needPractice) $("gateStep1").style.display = "none";
-    $("gateGo").textContent = needPractice ? "Next: practice →" : "Start tour";
+    $("gateGo").textContent = NET_SCREEN ? "Next: speed check →" : needPractice ? "Next: practice →" : "Start tour";
 
     const render = () => {
       const land = isLandscape();
@@ -2791,14 +2824,63 @@
 
     $("gateGo").addEventListener("click", () => {
       if ($("gateGo").disabled) return;
-      if (needPractice) {
-        $("gateCheck").style.display = "none";
-        $("gatePractice").style.display = "";
-        dbg("gate: checks passed -> practice");
-        return;
-      }
-      chillIntro(beginTour);
+      showNet(() => {
+        if (needPractice) {
+          $("gateCheck").style.display = "none";
+          $("gatePractice").style.display = "";
+          dbg("gate: checks passed -> practice");
+          return;
+        }
+        chillIntro(beginTour);
+      });
     });
+    // "Internet speed" card between the microphone check and the talk practice.
+    function showNet(next) {
+      const card = $("gateNet");
+      if (!NET_SCREEN || !card) { next(); return; }
+      const old = document.getElementById("netSlow"); if (old) old.remove();
+      const ask = NET_SLOW_MODE === "ask", row = $("netRow");
+      const pass = () => { card.style.display = "none"; _netScreenDone = true; dbg("speed card passed"); next(); };
+      $("gateCheck").style.display = "none"; card.style.display = "";
+      $("netGo").textContent = needPractice ? "Next: practice →" : "Start tour";
+      $("netGo").onclick = () => { if (!$("netGo").disabled) pass(); };
+      $("netLq").onclick = () => { logEv("net", { k: "slow_choice", q: "lq", mbps: _netMbps }); setVideoQuality("lq", "speed card: visitor chose"); pass(); };
+      $("netHq").onclick = () => { logEv("net", { k: "slow_choice", q: "hq", mbps: _netMbps }); setVideoQuality("hq", "speed card: visitor chose"); pass(); };
+      $("netAgain").onclick = run;
+      run();
+      async function run() {
+        row.classList.remove("ok", "bad");
+        $("netVal").textContent = "Measuring…"; $("netTxt").textContent = "This takes a few seconds";
+        $("netAgain").style.display = "none"; $("netChoice").style.display = "none";
+        $("netGo").style.display = ""; $("netGo").disabled = true;
+        const mbps = await measureNet();
+        if (card.style.display === "none") return;   // Back / Skip left the card while it measured
+        const slow = mbps != null && mbps < NET_SLOW_MBPS;
+        if (mbps != null) _netMbps = mbps;
+        logEv("net", { k: "speed_card", mbps, slow, mode: NET_SLOW_MODE });
+        dbg("speed card: " + (mbps == null ? "no result" : mbps + " Mbps" + (slow ? " (slow)" : "")));
+        $("netAgain").style.display = ""; $("netGo").disabled = false;
+        if (mbps == null) {
+          $("netVal").textContent = "Could not measure";
+          $("netTxt").textContent = "You can go on. If the videos pause, check your connection.";
+          return;
+        }
+        $("netVal").textContent = (mbps >= 100 ? Math.round(mbps) : mbps.toFixed(1)) + " Mbps";
+        if (!slow) {
+          row.classList.add("ok");
+          $("netTxt").textContent = "Fast enough for the tour videos";
+          setVideoQuality("hq", "speed card: fast enough");
+        } else if (ask) {
+          row.classList.add("bad");
+          $("netTxt").textContent = "Slow: the videos may pause while they load. Switch to a faster Wi-Fi and test again, or choose below.";
+          $("netChoice").style.display = ""; $("netGo").style.display = "none";
+        } else {
+          row.classList.add("bad");
+          $("netTxt").textContent = "Slow, so the tour will use lighter videos. If you can, switch to a faster Wi-Fi and test again.";
+          setVideoQuality("lq", "speed card: slow");
+        }
+      }
+    }
     if (needPractice) setupPractice(() => { practiceOK = true; render(); });
     $("prGo").addEventListener("click", () => { if (!$("prGo").disabled) { stopPractice(); chillIntro(beginTour); } });
 

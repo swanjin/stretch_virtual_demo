@@ -398,6 +398,9 @@ body.m #voiceDock .vd-label { font-size: 16px; font-weight: 600; padding: 9px 18
 .gate-row.ok .gate-ic { background: rgba(16,163,127,.25); color: #3ee0b0; }
 .gate-row.ok .gate-st { background: rgba(16,163,127,.2); color: #3ee0b0; }
 .gate-row.bad .gate-st { background: rgba(255,59,48,.2); color: #ff8a80; }
+#netRow.bad .gate-ic { background: rgba(255,170,60,.22); color: #ffc266; }
+#netRow.bad .gate-st { background: rgba(255,255,255,.1); color: rgba(255,255,255,.75); }
+#netAgain { cursor: pointer; }
 button.gate-st { cursor: pointer; background: #fff; color: #111; }
 .gate-go {
   width: 100%; border: 0; border-radius: 14px; padding: 14px; font-size: 16px; font-weight: 700; cursor: pointer;

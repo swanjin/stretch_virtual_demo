@@ -439,6 +439,29 @@
       </div>
     </div>
 
+    <!-- After the microphone check: how fast the connection is (app.js showNet / measureNet). Slow -> lighter videos. -->
+    <div class="gate-card wide" id="gateNet" style="display:none">
+      <div>
+        <div class="gate-step">Check</div>
+        <div class="gate-title">Internet speed</div>
+        <div class="gate-sub">The tour plays videos, so we check how fast your connection is. This takes a few seconds.</div>
+      </div>
+      <div>
+        <div class="gate-list">
+          <div class="gate-row" id="netRow">
+            <div class="gate-ic"><svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M2.5 9a14 14 0 0 1 19 0M6 12.5a9 9 0 0 1 12 0M9.5 16a4 4 0 0 1 5 0"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/></svg></div>
+            <div class="gate-txt"><b id="netVal">Measuring…</b><span id="netTxt">This takes a few seconds</span></div>
+            <button type="button" class="gate-st" id="netAgain" style="display:none">Test again</button>
+          </div>
+        </div>
+        <div id="netChoice" style="display:none">
+          <button type="button" class="gate-go" id="netLq">Use lighter videos (recommended)</button>
+          <button type="button" class="gate-go" id="netHq" style="margin-top:8px;background:transparent;border:1px solid rgba(255,255,255,.35);color:#fff">Keep full quality</button>
+        </div>
+        <button type="button" class="gate-go" id="netGo" disabled>Next</button>
+      </div>
+    </div>
+
     <!-- Step 2 (voice mode): practice the talk button before the tour. Runs locally — nothing is sent. -->
     <div class="gate-card wide" id="gatePractice" style="display:none">
       <div>
