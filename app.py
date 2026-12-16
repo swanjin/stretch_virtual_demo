@@ -307,15 +307,46 @@ def _clips() -> Dict[str, str]:
         for k in ("a", "b", "a2", "b2"):   # a2 / b2: practice scripts for the swapped persona order
             key = f"{name}_{k}"
             if (man.get(key) or {}).get("text") == str(s.get(k) or "").strip() and (d / f"{key}.wav").exists():
-                out[key] = f"/static/clips/{key}.wav"
+                out[key] = f"/static/clips/{_clip_file(d, key)}"
     return out
+
+
+def _clip_file(d: Path, key: str) -> str:
+    """The file the browser gets for a recording: <key>.m4a (AAC 64 kbps, about a sixth of the size, made from the
+    .wav with ffmpeg) when it is there and not older than the .wav it was made from; else the .wav itself."""
+    wav, m4a = d / f"{key}.wav", d / f"{key}.m4a"
+    return m4a.name if m4a.exists() and (not wav.exists() or m4a.stat().st_mtime >= wav.stat().st_mtime) else wav.name
+
+
+def _media_bytes(clips: Dict[str, str]) -> Dict[str, int]:
+    """Size in bytes of every file the browser fetches ahead (walk videos in both sets, the closing clip, the
+    recordings), keyed by its address. The wait card before the tour shows how much of it has arrived."""
+    out: Dict[str, int] = {}
+    vids = [str(s.get("video") or k) for k, s in STOPS.items()] + [str(TOUR.get("farewell_video") or "")]
+    for v in vids:
+        for name in (v, v + "_lq"):
+            f = VIDEO_DIR / f"{name}.mp4"
+            if v and f.exists():
+                out[f"/video/{name}"] = f.stat().st_size
+    for url in list(clips.values()) + [_farewell_clip()]:
+        f = Path(app.static_folder) / "clips" / url.rsplit("/", 1)[-1]
+        if url and f.exists():
+            out[url] = f.stat().st_size
+    return out
+
+
+def _farewell_clip() -> str:
+    d = Path(app.static_folder) / "clips"
+    return f"/static/clips/{_clip_file(d, 'farewell')}" if (d / "farewell.wav").exists() or (d / "farewell.m4a").exists() else ""
 
 
 @app.route("/tour_content", methods=["GET"])
 def tour_content():
+    clips = _clips()
     return jsonify({"sequence": TOUR_SEQUENCE, "stops": STOPS,
                     "practice": TOUR.get("practice", []), "farewell_video": TOUR.get("farewell_video"),
-                    "robot_facts": TOUR.get("robot_facts", []), "clips": _clips()})
+                    "robot_facts": TOUR.get("robot_facts", []), "clips": clips,
+                    "farewell_clip": _farewell_clip(), "media_bytes": _media_bytes(clips)})
 
 
 # ---------------------------------------------------------------------------

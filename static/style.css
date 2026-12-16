@@ -401,6 +401,9 @@ body.m #voiceDock .vd-label { font-size: 16px; font-weight: 600; padding: 9px 18
 #netRow.bad .gate-ic { background: rgba(255,170,60,.22); color: #ffc266; }
 #netRow.bad .gate-st { background: rgba(255,255,255,.1); color: rgba(255,255,255,.75); }
 #netAgain { cursor: pointer; }
+.net-bar { height: 6px; margin-top: 8px; border-radius: 999px; background: rgba(255,255,255,.14); overflow: hidden; }
+#netBar { height: 100%; width: 0; border-radius: 999px; background: #3ee0b0; transition: width .4s linear; }
+#netRow.bad #netBar { background: #ffc266; }
 button.gate-st { cursor: pointer; background: #fff; color: #111; }
 .gate-go {
   width: 100%; border: 0; border-radius: 14px; padding: 14px; font-size: 16px; font-weight: 700; cursor: pointer;

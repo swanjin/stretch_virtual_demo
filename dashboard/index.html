@@ -327,9 +327,14 @@ function tiles(S) {
   const host = $("tiles"); host.replaceChildren();
   items.forEach(([v, l, s]) => { const d = document.createElement("div"); d.className = "tile"; [["l", l], ["v", v], ["s", s]].forEach(([c, t]) => { const x = document.createElement("div"); x.className = c; x.textContent = t; d.appendChild(x); }); host.appendChild(d); });
 }
+// Times are stored in UTC; the dashboard shows them in US Eastern time (EST/EDT), whatever this computer is set to.
+function etTime(iso, secs) {
+  const d = new Date(iso || ""); if (isNaN(d)) return "";
+  return d.toLocaleString("sv-SE", { timeZone: "America/New_York" }).slice(0, secs ? 19 : 16);   // sv-SE = YYYY-MM-DD HH:MM:SS
+}
 function sessions(S) {
   const t = $("sessions"); t.replaceChildren();
-  const head = ["ID", "Started (UTC)", "Status", "Input", "Consent", "Pre", "Stops", "Post", "#Lines", "#Timing", "#Raw", "Missing"];
+  const head = ["ID", "Started (US Eastern)", "Status", "Input", "Consent", "Pre", "Stops", "Post", "#Lines", "#Timing", "#Raw", "Missing"];
   const tr = t.insertRow(); head.forEach((h) => { const th = document.createElement("th"); th.textContent = h.replace("#", ""); if (h[0] === "#") th.className = "num"; tr.appendChild(th); });
   const choices = {}; ((S.results && S.results.plot && S.results.plot.choice_map) || []).forEach((c) => (choices[c.participant_id] = c.labels));
   S.sessions.forEach((r) => {
@@ -337,7 +342,7 @@ function sessions(S) {
     const live = r.last_activity_s != null && r.last_activity_s < 120;
     const cell = (v, cls) => { const td = row.insertCell(); if (cls) td.className = cls; td.textContent = v == null ? "" : v; return td; };
     cell(r.test ? "test " + r.episode_id : r.participant_id);
-    cell((r.started_at || "").replace("T", " ").slice(0, 16));
+    cell(etTime(r.started_at));
     const st = cell(""); const p = document.createElement("span"); p.className = "pill" + (live ? " live" : r.complete ? " done" : "");
     p.textContent = live ? "live" + (r.screen ? " - " + r.screen.split(":").slice(0, 3).join(" ") : "") : r.complete ? "complete" : "incomplete"; st.appendChild(p);
     cell(r.input); cell(r.consent ? "yes" : "-"); cell(r.pre_survey ? (r.tipi ? "yes" : "no TIPI") : "-");
@@ -490,7 +495,7 @@ function status(S) {
   set("pipe", p.error ? "bad" : p.running ? "busy" : "ok", p.running ? "Computing: " + p.step : p.error ? "Computation failed" : "Metrics " + ago(S.results && S.results.computed_at));
   $("errBanner").style.display = p.error ? "block" : "none"; $("errBanner").textContent = p.error || "";
   $("simBanner").style.display = S.banner ? "block" : "none"; if (S.banner) $("simBanner").textContent = S.banner;
-  $("refresh").disabled = p.running || !!S.readonly; $("upd").textContent = "Page updated " + new Date().toLocaleTimeString();
+  $("refresh").disabled = p.running || !!S.readonly; $("upd").textContent = "Page updated " + etTime(new Date().toISOString(), true) + " ET";
 }
 let lastKey = "", lastX = "";
 async function load() {

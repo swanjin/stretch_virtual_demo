@@ -41,6 +41,21 @@ def load_raw(path: Path) -> list:
     return rows
 
 
+def _eastern(iso):
+    """UTC time of the data -> US Eastern wall time for the printed list (EDT from the second Sunday of March 2:00
+    to the first Sunday of November 2:00, else EST). Done by hand: this Python has no time-zone database on Windows."""
+    import datetime as dt
+    try:
+        u = dt.datetime.strptime(str(iso)[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return str(iso)[:19]
+    def nth_sunday(month, n):
+        d = dt.datetime(u.year, month, 1)
+        return d + dt.timedelta(days=(6 - d.weekday()) % 7 + 7 * (n - 1))
+    edt = nth_sunday(3, 2) + dt.timedelta(hours=7) <= u < nth_sunday(11, 1) + dt.timedelta(hours=6)   # 2:00 local, in UTC
+    return (u - dt.timedelta(hours=4 if edt else 5)).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def check(ep: dict, data: Path, n_stops: int) -> dict:
     ep_id = str(ep.get("episode_id", ""))
     miss = []
@@ -124,9 +139,9 @@ def main() -> int:
             by_pid.setdefault(r["participant_id"], []).append(r)
     rows.sort(key=lambda r: (r["participant_id"] or "~", r["started_at"]))
 
-    print(f"{'ID':5} {'started (UTC)':20} {'in':5} {'cons':4} {'pre':3} {'stops':5} {'post':4} {'msgs':5} {'events':6} {'raw':4}  status")
+    print(f"{'ID':5} {'started (US Eastern)':20} {'in':5} {'cons':4} {'pre':3} {'stops':5} {'post':4} {'msgs':5} {'events':6} {'raw':4}  status")
     for r in rows:
-        print(f"{r['participant_id'] or '-':5} {r['started_at'][:19]:20} {r['input']:5} {r['consent']:^4} {r['pre_survey']:^3} "
+        print(f"{r['participant_id'] or '-':5} {_eastern(r['started_at']):20} {r['input']:5} {r['consent']:^4} {r['pre_survey']:^3} "
               f"{r['stops_labelled']:>2}/{a.stops:<2} {r['post_survey']:^4} {r['messages']:5} {r['events']:6} {r['raw_lines']:4}  "
               + ("COMPLETE" if r["complete"] else "missing: " + r["missing"]))
     done = sum(r["complete"] for r in rows)
