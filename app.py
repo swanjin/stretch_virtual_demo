@@ -1517,6 +1517,133 @@ def retrain():
 
 
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Push notifications to the researcher's phone (ntfy.sh): a participant started, finished, or stopped part-way.
+# Off unless NTFY_TOPIC is set in .env; whoever knows the topic name can read the messages, so a message carries
+# the participant ID and counts only - never an answer or anything a visitor said. The participant's name is added
+# only with NTFY_NAMES=1 in .env (the researcher's choice, 2026-12-16): it then leaves the server for ntfy.sh.
+# A background thread looks at the session files of registered participants once a minute (one gunicorn worker,
+# so one thread). What was already announced is kept in data/participants/notified.json.
+# ---------------------------------------------------------------------------
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
+NTFY_URL = os.environ.get("NTFY_URL", "https://ntfy.sh").rstrip("/")
+NTFY_NAMES = os.environ.get("NTFY_NAMES", "0") == "1"
+NOTIFIED_FILE = DATA_DIR / "participants" / "notified.json"
+NOTIFY_STOPPED_S = 30 * 60      # no data for this long in an unfinished session -> "stopped"
+NOTIFY_NO_SURVEY_S = 10 * 60    # tour over, no post-survey for this long -> "tour finished, no post-survey"
+NOTIFY_KINDS = ("start", "complete", "tour_end", "stopped")
+
+
+def _et_clock(epoch: float) -> str:
+    """Epoch seconds -> US Eastern wall time "HH:MM ET" (EDT from the second Sunday of March to the first Sunday of November)."""
+    import datetime as dt
+    u = dt.datetime.utcfromtimestamp(epoch)
+
+    def nth_sunday(month, n):
+        d = dt.datetime(u.year, month, 1)
+        return d + dt.timedelta(days=(6 - d.weekday()) % 7 + 7 * (n - 1))
+    edt = nth_sunday(3, 2) + dt.timedelta(hours=7) <= u < nth_sunday(11, 1) + dt.timedelta(hours=6)
+    return (u - dt.timedelta(hours=4 if edt else 5)).strftime("%H:%M") + " ET"
+
+
+def _ntfy(title: str, body: str, tags: str = "") -> bool:
+    if not NTFY_TOPIC:
+        return False
+    try:
+        req = urllib.request.Request(f"{NTFY_URL}/{NTFY_TOPIC}", data=body.encode("utf-8"), method="POST",
+                                     headers={"Title": title.encode("ascii", "replace").decode(), "Tags": tags})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return 200 <= r.status < 300
+    except Exception as e:
+        print(f"[notify] not sent: {e}", file=sys.stderr)
+        return False
+
+
+def _session_summary(ep_id: str):
+    """What a notification says about one session (no text of the visitor), or None when there is no file yet."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64]
+    path, raw = DATA_DIR / "sessions" / f"web_episodes_{safe}.json", DATA_DIR / "raw" / f"{safe}.jsonl"
+    if not path.exists():
+        return None
+    try:
+        ep = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    last = max(path.stat().st_mtime, raw.stat().st_mtime if raw.exists() else 0)
+    events = [e for e in (ep.get("events") or []) if isinstance(e, dict)]
+    screens = [str(e.get("screen")) for e in events if e.get("type") == "screen" and e.get("screen")]
+    labels = "".join(str(s.get("label") or "-") for s in (ep.get("stops") or []) if isinstance(s, dict))
+    net = [e for e in events if e.get("type") == "net" and isinstance(e.get("mbps"), (int, float))]
+    wait = next((e for e in reversed(events) if e.get("type") == "net" and e.get("k") == "wait_ready"), None)
+    try:
+        t0 = time.mktime(time.strptime(str((ep.get("log") or {}).get("started_at"))[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
+    except Exception:
+        t0 = path.stat().st_ctime
+    return {"last": last, "t0": t0, "labels": labels, "n_main": max(1, len(TOUR_SEQUENCE) - len(TOUR.get("practice", []))),
+            "complete": bool((ep.get("post_survey") or {}).get("completed")),
+            "tour_over": any(x in ("thanksGate", "tour:ended") or x.startswith("surveyGate") for x in screens),
+            "screen": screens[-1] if screens else "-", "mbps": net[-1]["mbps"] if net else None,
+            "wait_s": round(wait["waited_ms"] / 1000) if wait and isinstance(wait.get("waited_ms"), (int, float)) else None,
+            "errors": sum(1 for e in events if e.get("type") == "error")}
+
+
+def _notify_scan() -> int:
+    """One pass: send what is new. Returns the number of messages sent."""
+    if not PARTICIPANT_FILE.exists():
+        return 0
+    people = json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", [])
+    who = lambda p: p["participant_id"] + (f" {str(p.get('name') or '').strip()[:40]}" if NTFY_NAMES and p.get("name") else "")
+    pairs = [(who(p), str(e)) for p in people for e in (p.get("episodes") or []) if p.get("participant_id")]
+    if not NOTIFIED_FILE.exists():   # first run: nothing about the sessions that are already there
+        NOTIFIED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        NOTIFIED_FILE.write_text(json.dumps({e: list(NOTIFY_KINDS) for _, e in pairs}, indent=1), encoding="utf-8")
+        return 0
+    done = json.loads(NOTIFIED_FILE.read_text(encoding="utf-8"))
+    now, sent = time.time(), 0
+    for pid, ep_id in pairs:
+        had = set(done.get(ep_id) or [])
+        s = _session_summary(ep_id)
+        if not s:
+            continue
+        idle = now - s["last"]
+        if "complete" in had or (idle > 86400 and "start" in had):
+            continue
+        line = (f"{len(s['labels'])}/{s['n_main']} stops {s['labels'] or '-'} | started {_et_clock(s['t0'])}, {round((s['last'] - s['t0']) / 60)} min"
+                + (f" | {s['mbps']} Mbps" if s["mbps"] is not None else "") + (f", waited {s['wait_s']} s" if s["wait_s"] is not None else "")
+                + (f" | errors {s['errors']}" if s["errors"] else ""))
+        msgs = []
+        if "start" not in had:
+            msgs.append(("start", f"{pid} started", f"{pid} started at {_et_clock(s['t0'])}", "arrow_forward"))
+        if s["complete"]:
+            msgs.append(("complete", f"{pid} complete", line, "white_check_mark"))
+        elif s["tour_over"] and idle >= NOTIFY_NO_SURVEY_S and "tour_end" not in had:
+            msgs.append(("tour_end", f"{pid} tour over, no post-survey", line + f" | last screen {s['screen']}", "warning"))
+        elif not s["tour_over"] and idle >= NOTIFY_STOPPED_S and "stopped" not in had:
+            msgs.append(("stopped", f"{pid} stopped", line + f" | last screen {s['screen']}, idle {round(idle / 60)} min", "warning"))
+        for kind, title, body, tags in msgs:
+            if _ntfy(title, body, tags):
+                had.add(kind); sent += 1
+        if had != set(done.get(ep_id) or []):
+            done[ep_id] = sorted(had)
+            tmp = NOTIFIED_FILE.with_name(NOTIFIED_FILE.name + ".part")
+            tmp.write_text(json.dumps(done, indent=1), encoding="utf-8")
+            _replace(tmp, NOTIFIED_FILE)
+    return sent
+
+
+def _notify_loop():
+    while True:
+        try:
+            _notify_scan()
+        except Exception as e:
+            print(f"[notify] scan failed: {e}", file=sys.stderr)
+        time.sleep(60)
+
+
+if NTFY_TOPIC and os.environ.get("NTFY_THREAD", "1") != "0":
+    threading.Thread(target=_notify_loop, name="notify", daemon=True).start()
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     debug = os.environ.get("FLASK_DEBUG", "0") == "1"
