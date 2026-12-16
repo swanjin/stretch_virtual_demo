@@ -1,0 +1,22 @@
+[Unit]
+Description=Mimi tour web app (gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mimi
+Group=mimi
+WorkingDirectory=/srv/mimi/app
+Environment=PYTHONUNBUFFERED=1
+# The access log holds the path only, not the query string (the start page puts the name in it).
+# ONE worker: the app serialises writes to a session file with an in-process lock.
+# --keep-alive: longer than Caddy keeps an idle connection to us (2 min). With gunicorn's default (2 s) Caddy
+# now and then reused a connection gunicorn had just closed, and that request failed with 502.
+ExecStart=/srv/mimi/venv/bin/gunicorn app:app --bind 127.0.0.1:8000 --workers 1 --threads 16 --timeout 300 --keep-alive 130 --access-logfile - --error-logfile - --access-logformat '%%(t)s "%%(m)s %%(U)s" %%(s)s %%(b)s %%(M)sms'
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

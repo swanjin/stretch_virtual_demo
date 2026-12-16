@@ -11,3 +11,10 @@ data/*
 ml/*
 !ml/embed_predictor.py
 !ml/train_ours.py
+
+# Server address, SSH key path and admin key for deploy/deploy.py and fetch_data.py
+deploy/*.local.json
+
+# Analysis outputs (contain visitor utterances and results) stay local; scripts are tracked
+analysis/*.json
+analysis/*.png

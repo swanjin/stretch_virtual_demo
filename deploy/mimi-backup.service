@@ -1,0 +1,6 @@
+[Unit]
+Description=Mimi tour: copy participant data to /srv/mimi/backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mimi-backup

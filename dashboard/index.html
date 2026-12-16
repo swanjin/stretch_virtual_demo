@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mimi tour - data dashboard</title>
+<style>
+  :root {
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+    --good: #0aac23; --warn: #fbb315; --crit: #dc3c3d; --wash: #f1f1f1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --wash: #242424; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--grid); position: sticky; top: 0; z-index: 5; }
+  h1 { font-size: 17px; margin: 0; }
+  h2 { font-size: 15px; margin: 28px 0 4px; }
+  h2 small { font-weight: 400; color: var(--ink2); margin-left: 8px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 8px 24px 60px; }
+  .muted { color: var(--ink2); }
+  select, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 5px 10px; }
+  button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--axis); vertical-align: 1px; }
+  .dot.ok { background: var(--good); } .dot.bad { background: var(--crit); } .dot.busy { background: var(--warn); }
+  .banner { background: var(--warn); color: #0b0b0b; padding: 8px 24px; font-weight: 600; display: none; }
+  .banner.err { background: var(--crit); color: #fff; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+  .tile { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 12px 14px; }
+  .tile .v { font-size: 26px; font-weight: 650; line-height: 1.15; }
+  .tile .l { color: var(--ink2); font-size: 12.5px; }
+  .tile .s { color: var(--ink2); font-size: 12px; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 14px; margin-top: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--grid); border-radius: 10px; padding: 14px 16px 12px; min-width: 0; }
+  .card h3 { font-size: 13.5px; margin: 0 0 2px; }
+  .card .sub { color: var(--ink2); font-size: 12.5px; margin-bottom: 8px; }
+  .card .note { color: var(--ink2); font-size: 12.5px; margin-top: 6px; }
+  .wide { grid-column: 1 / -1; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { fill: var(--ink2); font-size: 11px; }
+  svg text.val { fill: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink2); margin: 2px 0 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+  .legend i.line { height: 3px; width: 14px; vertical-align: 3px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th { color: var(--ink2); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.wrap { white-space: normal; min-width: 220px; }
+  tr.test td { color: var(--ink2); }
+  .scroll { max-height: 340px; overflow: auto; }
+  .pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; border: 1px solid var(--axis); color: var(--ink2); }
+  .pill.live { border-color: var(--good); color: var(--ink); }
+  .pill.done { border-color: var(--s1); color: var(--ink); }
+  .prog { display: inline-flex; gap: 2px; vertical-align: -1px; }
+  .prog i { width: 9px; height: 12px; border-radius: 2px; background: var(--wash); border: 1px solid var(--grid); }
+  .prog i.A { background: var(--s1); border-color: var(--s1); } .prog i.B { background: var(--s2); border-color: var(--s2); }
+  #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 20; max-width: 280px; }
+  #tip b { font-size: 13px; }
+  .hit { cursor: default; } .hit:hover, .hit:focus { filter: brightness(1.15); outline: none; }
+  .stale { opacity: .55; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { border-color: transparent; background: transparent; color: var(--ink2); padding: 5px 12px; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button.on { background: var(--wash); color: var(--ink); border-color: var(--grid); font-weight: 600; }
+  .view { display: none; } .view.on { display: block; }
+  td.na { color: var(--ink2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mimi tour - data dashboard</h1>
+  <nav class="tabs" id="tabs" aria-label="Views">
+    <button data-view="overview" class="on">Overview</button><button data-view="time">Time</button>
+    <button data-view="tokens">Tokens</button><button data-view="pre">Pre-survey</button>
+  </nav>
+  <label class="muted">Data <select id="set"><option value="remote">Participants (server)</option><option value="claude10">Claude agents, 10 visitors</option></select></label>
+  <span id="fetch" class="muted"></span>
+  <span id="pipe" class="muted"></span>
+  <button id="refresh" title="Rebuild the tables and the metrics now">Recompute</button>
+  <span id="upd" class="muted" style="margin-left:auto"></span>
+</header>
+<div class="banner" id="simBanner">SIMULATED DATA - not participants. These numbers follow rules written into the generator.</div>
+<div class="banner err" id="errBanner"></div>
+<main id="main">
+ <div class="view on" id="v-overview">
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Sessions <small id="sessNote"></small></h2>
+  <div class="card"><div class="scroll"><table id="sessions"></table></div></div>
+
+  <h2>RQ1 - Does the preference differ between people and within a person? <small id="rq1n"></small></h2>
+  <div class="grid">
+    <div class="card wide"><h3>Choice at every stop</h3><div class="sub">One row per participant, ordered by how often they chose B.</div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>A Functional</span><span><i style="background:var(--s2)"></i>B Social</span></div><div id="cMap"></div></div>
+    <div class="card"><h3>Share choosing B, by stop</h3><div class="sub">Each bar: participants who chose B at that stop.</div><div id="cStopB"></div></div>
+    <div class="card"><h3>Interest and tiredness, by stop</h3><div class="sub">Mean rating on arrival (1-7).</div>
+      <div class="legend"><span><i class="line" style="background:var(--s3)"></i>Interest</span><span><i class="line" style="background:var(--s4)"></i>Tiredness</span></div><div id="cRatings"></div></div>
+    <div class="card"><h3>How often people left their usual persona</h3><div class="sub">Stops where the person chose their less frequent persona (0 = one persona throughout).</div><div id="cMinority"></div></div>
+    <div class="card"><h3>What goes with choosing B</h3><div class="sub">Share of stops where B was chosen.</div><div id="cWhy"></div><div class="note" id="whyNote"></div></div>
+    <div class="card"><h3>Accuracy of a fixed persona</h3><div class="sub">Mean share of a person's stops where the fixed persona matches their choice.</div><div id="cPolicy"></div><div class="note" id="policyNote"></div></div>
+    <div class="card"><h3>Numbers</h3><table id="rq1tab"></table></div>
+  </div>
+
+  <h2>RQ2 - Can the choice be predicted from the small talk while walking? <small id="rq2n"></small></h2>
+  <div class="grid">
+    <div class="card wide"><h3>Accuracy, leave one participant out</h3><div class="sub">Text input: what the visitor said before each choice, including the reply after the walk video ends (not the Q&A at the stops). Words only: the number of words, not what was said. Line on each bar: 95% interval (participants resampled).</div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>All stops</span><span><i style="background:var(--s2)"></i>Changed stops (choice differs from the stop before)</span></div><div id="cAcc"></div></div>
+    <div class="card"><h3>Accuracy by stop</h3><div class="sub">Earlier stops have less small talk to go on.</div><div class="legend" id="lgByStop"></div><div id="cAccStop"></div></div>
+    <div class="card"><h3>Accuracy by how much the visitor talked</h3><div class="sub">People split at the median of their total words on the walks.</div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Talked more</span><span><i style="background:var(--axis)"></i>Talked less</span></div><div id="cAccTalk"></div><div class="note" id="nAccTalk"></div></div>
+    <div class="card wide"><h3>Numbers</h3><div class="scroll"><table id="rq2tab"></table></div><div class="note" id="rq2note"></div></div>
+  </div>
+
+  <h2>RQ3 - What in the small talk carries the signal?</h2>
+  <div class="grid">
+    <div class="card"><h3>Words per turn and extraversion</h3><div class="sub">One point per participant.</div><div id="cWords"></div><div class="note" id="nWords"></div></div>
+    <div class="card"><h3>Questions and interest</h3><div class="sub">One point per stop, both relative to the person's own mean.</div><div id="cQuest"></div><div class="note" id="nQuest"></div></div>
+    <div class="card"><h3>Response latency and tiredness</h3><div class="sub">One point per stop, both relative to the person's own mean. Text sessions: the time to read the robot's line is taken out first.</div><div id="cLat"></div><div class="note" id="nLat"></div></div>
+    <div class="card"><h3>Walking talk and questions at the stop</h3><div class="sub">Share of stops where the visitor asked a content question in the Q&A. Each walk is compared with that visitor's own mean number of words.</div><div id="cWalkQ"></div><div class="note" id="nWalkQ"></div></div>
+    <div class="card" style="grid-column: span 2"><h3>What each signal goes with</h3><div class="sub">Between people: Spearman rho, one value per person. Within a person: r with the person's own mean removed; in brackets, with the stop means removed as well.</div>
+      <div class="scroll"><table id="sigtab"></table></div></div>
+    <div class="card"><h3>Words on the walk, by stop</h3><div class="sub">Mean visitor words on the walk to each stop.</div><div id="cWalkStop"></div><div class="note" id="nWalkStop"></div></div>
+    <div class="card" style="grid-column: span 2"><h3>Numbers</h3><table id="rq3tab"></table></div>
+  </div>
+
+  <h2>Sessions in numbers</h2>
+  <div class="grid">
+    <div class="card"><h3>Where the session time goes</h3><div class="sub">Mean minutes per session.</div><div class="legend" id="lgTime"></div><div id="cTime"></div></div>
+    <div class="card"><h3>Numbers</h3><table id="desctab"></table></div>
+  </div>
+  <details><summary>How the numbers are made</summary><div class="note">
+    Only complete sessions are analysed, one per participant (the latest complete one), and sessions listed in data/sessions_exclude.txt are left out.
+    The practice stop is not counted. Definitions: docs/METRICS.md; columns: tables/CODEBOOK.md; every number with its n: analysis/results.json.
+    Within-person r is a repeated-measures correlation. A value that cannot be computed yet is shown as "n/a".</div></details>
+ </div>
+
+ <div class="view" id="v-time">
+  <div class="tiles" id="tTiles"></div>
+  <h2>Stages of the session <small id="tStageN"></small></h2>
+  <div class="grid">
+    <div class="card"><h3>Minutes per stage, against the time shown to participants</h3><div class="sub">Bar: mean of the complete sessions. Line: the time on the first screen of the study.</div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Measured (mean)</span><span><i class="line" style="background:var(--ink)"></i>Shown on the first screen</span></div><div id="cStage"></div></div>
+    <div class="card"><h3>Numbers (minutes)</h3><table id="tStageTab"></table><div class="note">Practice session: from the first card after consent to the first walk of the main tour (cards, device check, practice stop).</div></div>
+    <div class="card wide"><h3>Every session (minutes)</h3><div class="scroll"><table id="tSessTab"></table></div></div>
+  </div>
+  <h2>At the stops <small>main tour, complete sessions</small></h2>
+  <div class="grid">
+    <div class="card wide"><h3>Seconds per step, by stop</h3><div class="sub">Mean seconds. Each screen lasts until the next one: walk video, wait for the visitor after arrival, two ratings, persona choice, the description, Q&amp;A.</div>
+      <div class="legend" id="lgSteps"></div><div id="cSteps"></div></div>
+    <div class="card"><h3>After choosing A or B</h3><div class="sub">Seconds at the stop after the choice, by the persona chosen there.</div><table id="tLabelTab"></table>
+      <div class="note">Description: text sessions show the line at once, so only voice sessions have a value. Q&amp;A: from the end of the description to the next walk (last stop: to End Tour).</div></div>
+    <div class="card" style="grid-column: span 2"><h3>Numbers (seconds, mean)</h3><div class="scroll"><table id="tStopTab"></table></div></div>
+    <div class="card wide"><h3>Every stop of every session (seconds)</h3><div class="scroll"><table id="tAllTab"></table></div></div>
+  </div>
+ </div>
+
+ <div class="view" id="v-tokens">
+  <div class="tiles" id="uTiles"></div>
+  <h2>Cost per session <small id="uNote"></small></h2>
+  <div class="grid">
+    <div class="card wide"><h3>Every session (USD)</h3><div class="sub">Voice: the robot's spoken replies (billed to the realtime model). Transcription: the visitor's speech, by talk time. Server: the page's other OpenAI calls (text replies, move-on check, opening line, web search).</div>
+      <div class="scroll"><table id="uSessTab"></table></div>
+      <div class="note">"not recorded": the session ran on a build that did not log this yet (voice use from v70, server calls from v93). Such a session's total is not a full cost.</div></div>
+    <div class="card"><h3>Voice cost by phase</h3><div class="sub">All sessions with recorded voice use.</div><div id="cPhase"></div><table id="uPhaseTab"></table></div>
+    <div class="card"><h3>Server calls by route and model</h3><div class="sub">All sessions with recorded server calls.</div><div class="scroll"><table id="uRouteTab"></table></div></div>
+    <div class="card wide"><h3>Voice tokens, by session</h3><div class="scroll"><table id="uVoiceTab"></table></div></div>
+  </div>
+  <details><summary>Prices used</summary><div class="note" id="uPrices"></div></details>
+ </div>
+
+ <div class="view" id="v-pre">
+  <div class="tiles" id="pTiles"></div>
+  <h2>Pre-survey <small id="pNote"></small></h2>
+  <div class="grid">
+    <div class="card"><h3>Familiarity with the 6th floor of CODA</h3><div class="sub" id="pFamSub"></div><div id="cFam"></div></div>
+    <div class="card"><h3>Preferred kind of robot guide</h3><div class="sub" id="pPrefSub"></div><div id="cPref"></div></div>
+    <div class="card"><h3>Big Five (TIPI), mean</h3><div class="sub">Scale 1-7. One bar per trait; the range of the participants is in the tooltip.</div><div id="cBig5"></div></div>
+    <div class="card"><h3>Counts</h3><table id="pCountTab"></table></div>
+    <div class="card wide"><h3>Every participant</h3><div class="scroll"><table id="pPeopleTab"></table></div>
+      <div class="note">One row per participant: the latest session with a finished pre-survey. Persona order: standard = A Functional on the left, swapped = A Social on the left.</div></div>
+  </div>
+ </div>
+</main>
+<div id="tip"></div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const MODEL = { majority: "Majority", previous: "Previous choice", prior: "Pre-survey only", "words-only": "Words only", "zero-shot": "GPT-4o-mini zero-shot", "zero-shot-claude": "Claude zero-shot", ours: "Ours", "ours+": "Ours+" };
+const pct = (p, d = 0) => (p == null ? "n/a" : (p * 100).toFixed(d) + "%");
+const fx = (v, d = 2) => (v == null ? "n/a" : Number(v).toFixed(d));
+const pv = (p) => (p == null ? "p n/a" : p < 0.001 ? "p < .001" : "p = " + p.toFixed(3));
+const desc = (d, u = "") => (!d || !d.n ? "n/a" : `M ${d.M}${u}, SD ${d.SD ?? "n/a"}, Mdn ${d.Mdn}, ${d.min}-${d.max} (n ${d.n})`);
+const frac = (d) => (!d || !d.n ? "n/a" : `${d.k}/${d.n} (${pct(d.p)})`);
+
+// ---- tiny SVG helpers (all text goes in through textContent)
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function svg(host, w, h) { host.replaceChildren(); return el("svg", { viewBox: `0 0 ${w} ${h}`, role: "img" }, host); }
+const tip = $("tip");
+function hit(node, lines) {   // lines: [strong, ...rest]
+  node.classList.add("hit"); node.setAttribute("tabindex", "0");
+  const show = (x, y) => {
+    tip.replaceChildren();
+    lines.forEach((t, i) => { const d = document.createElement(i ? "div" : "b"); d.textContent = t; tip.appendChild(d); });
+    tip.style.display = "block";
+    const r = tip.getBoundingClientRect();
+    tip.style.left = Math.min(innerWidth - r.width - 8, x + 12) + "px"; tip.style.top = Math.max(8, y - r.height - 10) + "px";
+  };
+  node.addEventListener("pointermove", (e) => show(e.clientX, e.clientY));
+  node.addEventListener("focus", () => { const b = node.getBoundingClientRect(); show(b.left + b.width / 2, b.top); });
+  node.addEventListener("pointerleave", () => (tip.style.display = "none"));
+  node.addEventListener("blur", () => (tip.style.display = "none"));
+}
+function empty(host, msg) { host.replaceChildren(); const d = document.createElement("div"); d.className = "muted"; d.style.padding = "30px 0"; d.textContent = msg || "No data yet."; host.appendChild(d); }
+function yAxis(s, x0, x1, y0, y1, ticks, fmt, scale) {
+  ticks.forEach((t) => { const y = scale(t); el("line", { x1: x0, x2: x1, y1: y, y2: y, stroke: css("--grid"), "stroke-width": 1 }, s); el("text", { x: x0 - 6, y: y + 4, "text-anchor": "end" }, s, fmt(t)); });
+  el("line", { x1: x0, x2: x1, y1: y0, y2: y0, stroke: css("--axis"), "stroke-width": 1 }, s);
+}
+// bar with a rounded data end, square at the baseline
+function bar(s, x, y, w, h, fill) {
+  const r = Math.min(4, w / 2, h);
+  return el("path", { d: `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`, fill }, s);
+}
+function bars(host, items, opt = {}) {   // items: [{label, value(0-1) , tip:[...], color, ci}]
+  if (!items.length) return empty(host);
+  const W = opt.w || 420, H = opt.h || 210, L = 40, R = 8, T = 16, B = opt.b || 34;
+  const s = svg(host, W, H), ymax = opt.max || 1;
+  const sy = (v) => T + (H - T - B) * (1 - v / ymax);
+  yAxis(s, L, W - R, H - B, T, opt.ticks || [0, 0.25, 0.5, 0.75, 1], opt.fmt || ((t) => pct(t)), sy);
+  if (opt.ref != null) el("line", { x1: L, x2: W - R, y1: sy(opt.ref), y2: sy(opt.ref), stroke: css("--axis"), "stroke-dasharray": "3 3" }, s);
+  const groups = opt.groups || 1, n = items.length / groups, gw = (W - L - R) / n, bw = Math.min(46, (gw - 12) / groups - 2);
+  items.forEach((it, i) => {
+    const g = Math.floor(i / groups), j = i % groups;
+    const x = L + g * gw + gw / 2 - (groups * (bw + 2) - 2) / 2 + j * (bw + 2);
+    if (it.value == null) return;
+    const y = sy(it.value), b = bar(s, x, y, bw, H - B - y, it.color || css("--s1"));
+    hit(b, it.tip || [String(it.value), it.label]);
+    if (it.ci) el("line", { x1: x + bw / 2, x2: x + bw / 2, y1: sy(it.ci[0]), y2: sy(it.ci[1]), stroke: css("--ink"), "stroke-width": 1.2, "pointer-events": "none" }, s);
+    if (!opt.noLabel) el("text", { x: x + bw / 2, y: (it.ci ? sy(it.ci[1]) : y) - 4, "text-anchor": "middle", class: "val" }, s, (opt.lab || ((v) => pct(v)))(it.value));
+    if (j === 0) (it.label + "").split("\n").forEach((ln, k) => el("text", { x: L + g * gw + gw / 2, y: H - B + 14 + k * 12, "text-anchor": "middle" }, s, ln));
+  });
+}
+function lines(host, xs, series, opt = {}) {   // series: [{name, color, ys}]
+  if (!xs.length) return empty(host);
+  const W = 420, H = 210, L = 40, R = 10, T = 14, B = 30, s = svg(host, W, H);
+  const [lo, hi] = opt.range || [0, 1];
+  const sx = (i) => L + (W - L - R) * (xs.length === 1 ? 0.5 : i / (xs.length - 1)), sy = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  yAxis(s, L, W - R, H - B, T, opt.ticks || [0, 0.25, 0.5, 0.75, 1], opt.fmt || ((t) => pct(t)), sy);
+  if (opt.ref != null) el("line", { x1: L, x2: W - R, y1: sy(opt.ref), y2: sy(opt.ref), stroke: css("--axis"), "stroke-dasharray": "3 3" }, s);
+  xs.forEach((x, i) => el("text", { x: sx(i), y: H - B + 14, "text-anchor": "middle" }, s, x));
+  el("text", { x: (L + W - R) / 2, y: H - 2, "text-anchor": "middle" }, s, opt.xlabel || "Stop");
+  series.forEach((se) => {
+    const pts = se.ys.map((v, i) => (v == null ? null : [sx(i), sy(v)])).filter(Boolean);
+    if (pts.length > 1) el("polyline", { points: pts.map((p) => p.join(",")).join(" "), fill: "none", stroke: se.color, "stroke-width": 2, "stroke-linejoin": "round" }, s);
+    pts.forEach((p) => el("circle", { cx: p[0], cy: p[1], r: 4, fill: se.color, stroke: css("--surface"), "stroke-width": 2 }, s));
+  });
+  const cross = el("line", { y1: T, y2: H - B, stroke: css("--axis"), "stroke-width": 1, visibility: "hidden" }, s);
+  xs.forEach((x, i) => {   // one tooltip for every series at this x
+    const band = el("rect", { x: sx(i) - (W - L - R) / xs.length / 2, y: T, width: (W - L - R) / xs.length, height: H - T - B, fill: "transparent" }, s);
+    hit(band, [`${opt.xlabel || "Stop"} ${x}`, ...series.map((se) => `${se.name}: ${se.ys[i] == null ? "n/a" : (opt.fmt || ((t) => pct(t)))(se.ys[i])}`)]);
+    band.addEventListener("pointermove", () => { cross.setAttribute("x1", sx(i)); cross.setAttribute("x2", sx(i)); cross.setAttribute("visibility", "visible"); });
+    band.addEventListener("pointerleave", () => cross.setAttribute("visibility", "hidden"));
+  });
+}
+function scatter(host, pts, xl, yl, name) {   // pts: [[x, y, label?]]
+  if (!pts || pts.length < 2) return empty(host, "Not enough points yet.");
+  const W = 420, H = 230, L = 46, R = 10, T = 10, B = 36, s = svg(host, W, H);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const pad = (a, b) => { const d = (b - a) || 1; return [a - d * 0.06, b + d * 0.06]; };
+  const [x0, x1] = pad(Math.min(...xs), Math.max(...xs)), [y0, y1] = pad(Math.min(...ys), Math.max(...ys));
+  const sx = (v) => L + (W - L - R) * (v - x0) / (x1 - x0), sy = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const tk = (a, b) => [0, 1, 2, 3].map((i) => a + (b - a) * (i + 0.5) / 4);
+  yAxis(s, L, W - R, H - B, T, tk(y0, y1), (t) => t.toFixed(Math.abs(y1 - y0) < 3 ? 2 : 1), sy);
+  tk(x0, x1).forEach((t) => el("text", { x: sx(t), y: H - B + 14, "text-anchor": "middle" }, s, t.toFixed(Math.abs(x1 - x0) < 3 ? 2 : 1)));
+  el("text", { x: (L + W - R) / 2, y: H - 4, "text-anchor": "middle" }, s, xl);
+  el("text", { x: 11, y: (T + H - B) / 2, "text-anchor": "middle", transform: `rotate(-90 11 ${(T + H - B) / 2})` }, s, yl);
+  const n = pts.length, mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  const sxx = xs.reduce((a, v) => a + (v - mx) ** 2, 0), sxy = pts.reduce((a, p) => a + (p[0] - mx) * (p[1] - my), 0);
+  if (sxx > 0) { const b1 = sxy / sxx, b0 = my - b1 * mx; el("line", { x1: sx(x0), x2: sx(x1), y1: sy(b0 + b1 * x0), y2: sy(b0 + b1 * x1), stroke: css("--ink2"), "stroke-width": 1.5 }, s); }
+  pts.forEach((p) => {
+    el("circle", { cx: sx(p[0]), cy: sy(p[1]), r: 4, fill: css("--s1"), "fill-opacity": pts.length > 60 ? 0.45 : 0.8, stroke: css("--surface"), "stroke-width": 1 }, s);
+    hit(el("circle", { cx: sx(p[0]), cy: sy(p[1]), r: 11, fill: "transparent" }, s), [(p[2] ? p[2] + ": " : "") + `${fx(p[1])}`, `${yl}`, `${xl}: ${fx(p[0])}`]);
+  });
+}
+function hbars(host, items, opt = {}) {
+  if (!items.length) return empty(host);
+  const W = 420, rh = 34, L = opt.left || 150, R = 46, s = svg(host, W, items.length * rh + 8), mx = Math.max(...items.map((i) => i.value || 0), 0.01) * 1.05;
+  items.forEach((it, i) => {
+    const y = 6 + i * rh, w = (W - L - R) * (it.value || 0) / mx;
+    (it.label + "").split("\n").forEach((ln, k, a) => el("text", { x: L - 8, y: y + 15 + (k - (a.length - 1) / 2) * 12, "text-anchor": "end" }, s, ln));
+    const r = Math.min(4, w);
+    hit(el("path", { d: `M${L},${y} H${L + w - r} Q${L + w},${y} ${L + w},${y + r} V${y + 22 - r} Q${L + w},${y + 22} ${L + w - r},${y + 22} H${L} Z`, fill: css("--s1") }, s), it.tip || [pct(it.value), it.label]);
+    el("text", { x: L + w + 6, y: y + 15, class: "val" }, s, it.value == null ? "n/a" : pct(it.value));
+  });
+  el("line", { x1: L, x2: L, y1: 2, y2: items.length * rh + 4, stroke: css("--axis") }, s);
+}
+function table(host, rows, head) {
+  host.replaceChildren();
+  if (head) { const tr = host.insertRow(); head.forEach((h) => { const th = document.createElement("th"); th.textContent = h; if (h.startsWith("#")) { th.textContent = h.slice(1); th.className = "num"; } tr.appendChild(th); }); }
+  rows.forEach((r) => { const tr = host.insertRow(); r.forEach((c, i) => { const td = tr.insertCell(); td.textContent = c == null ? "n/a" : c; if (head && head[i] && head[i].startsWith("#")) td.className = "num"; else if (!head && i === 1) td.className = "wrap"; }); });
+}
+
+// ---- render
+function tiles(S) {
+  const R = S.results, part = S.sessions.filter((s) => !s.test), done = part.filter((s) => s.complete), live = S.sessions.filter((s) => s.last_activity_s != null && s.last_activity_s < 120);
+  const ids = new Set(part.map((s) => s.participant_id));
+  const items = [
+    [ids.size, "Participants", `${part.length} session(s)`],
+    [done.length, "Complete sessions", `${part.length - done.length} incomplete`],
+    [live.length, "In a session now", live.map((s) => s.participant_id || "test").join(", ") || "nobody active in the last 2 min"],
+    [R ? pct(R.rq1.B_overall.p) : "n/a", "Chose B (Social)", R ? `${R.rq1.B_overall.k} of ${R.rq1.B_overall.n} stops` : ""],
+    [R && R.rq2.ready ? pct(R.rq2.models["ours+"].all.accuracy) : "n/a", "Ours+, accuracy", R && R.rq2.ready ? `majority ${pct(R.rq2.models.majority.all.accuracy)}` : (R ? "needs 3+ participants" : "")],
+    [R ? fx(R.time_minutes.total.M, 1) : "n/a", "Minutes per session", R ? `tour ${fx(R.time_minutes.tour.M, 1)} min` : ""],
+  ];
+  const host = $("tiles"); host.replaceChildren();
+  items.forEach(([v, l, s]) => { const d = document.createElement("div"); d.className = "tile"; [["l", l], ["v", v], ["s", s]].forEach(([c, t]) => { const x = document.createElement("div"); x.className = c; x.textContent = t; d.appendChild(x); }); host.appendChild(d); });
+}
+function sessions(S) {
+  const t = $("sessions"); t.replaceChildren();
+  const head = ["ID", "Started (UTC)", "Status", "Input", "Consent", "Pre", "Stops", "Post", "#Lines", "#Timing", "#Raw", "Missing"];
+  const tr = t.insertRow(); head.forEach((h) => { const th = document.createElement("th"); th.textContent = h.replace("#", ""); if (h[0] === "#") th.className = "num"; tr.appendChild(th); });
+  const choices = {}; ((S.results && S.results.plot && S.results.plot.choice_map) || []).forEach((c) => (choices[c.participant_id] = c.labels));
+  S.sessions.forEach((r) => {
+    const row = t.insertRow(); if (r.test) row.className = "test";
+    const live = r.last_activity_s != null && r.last_activity_s < 120;
+    const cell = (v, cls) => { const td = row.insertCell(); if (cls) td.className = cls; td.textContent = v == null ? "" : v; return td; };
+    cell(r.test ? "test " + r.episode_id : r.participant_id);
+    cell((r.started_at || "").replace("T", " ").slice(0, 16));
+    const st = cell(""); const p = document.createElement("span"); p.className = "pill" + (live ? " live" : r.complete ? " done" : "");
+    p.textContent = live ? "live" + (r.screen ? " - " + r.screen.split(":").slice(0, 3).join(" ") : "") : r.complete ? "complete" : "incomplete"; st.appendChild(p);
+    cell(r.input); cell(r.consent ? "yes" : "-"); cell(r.pre_survey ? (r.tipi ? "yes" : "no TIPI") : "-");
+    const sc = cell(""); const pr = document.createElement("span"); pr.className = "prog"; const lab = choices[r.participant_id] || {};
+    for (let i = 1; i <= S.n_stops; i++) { const b = document.createElement("i"); if (i <= r.stops_labelled) b.className = lab[i] || "A"; if (i <= r.stops_labelled && !lab[i]) b.style.cssText = "background:var(--axis);border-color:var(--axis)"; pr.appendChild(b); }
+    sc.appendChild(pr); sc.appendChild(document.createTextNode(` ${r.stops_labelled ?? 0}/${S.n_stops}`));
+    cell(r.post_survey ? "yes" : "-"); cell(r.messages, "num"); cell(r.timing_events, "num"); cell(r.raw_lines, "num"); cell(r.missing, "wrap");
+  });
+  const tests = S.sessions.filter((s) => s.test).length;
+  $("sessNote").textContent = `${S.sessions.length - tests} participant session(s)` + (tests ? `, ${tests} test session(s) in grey (not analysed)` : "");
+}
+function rq1(R) {
+  const r = R.rq1, K = r.by_stop.length; $("rq1n").textContent = `${r.n_people} participants, ${r.n_stops} stops`;
+  if (!r.n_people) { ["cMap", "cStopB", "cRatings", "cMinority", "cWhy", "cPolicy"].forEach((i) => empty($(i), "No participant data yet.")); $("rq1tab").replaceChildren(); $("whyNote").textContent = ""; $("policyNote").textContent = ""; return; }
+  // choice map
+  const cm = (R.plot.choice_map || []).slice().sort((a, b) => b.prop_B - a.prop_B || a.participant_id.localeCompare(b.participant_id));
+  if (!cm.length) empty($("cMap")); else {
+    const cw = 30, ch = 16, L = 50, s = svg($("cMap"), Math.max(700, L + K * cw + 80), cm.length * ch + 26);
+    for (let k = 1; k <= K; k++) el("text", { x: L + (k - 0.5) * cw, y: cm.length * ch + 16, "text-anchor": "middle" }, s, k);
+    cm.forEach((p, i) => {
+      el("text", { x: L - 8, y: i * ch + 12, "text-anchor": "end" }, s, p.participant_id);
+      for (let k = 1; k <= K; k++) { const lab = p.labels[k]; if (!lab) continue;
+        hit(el("rect", { x: L + (k - 1) * cw + 1, y: i * ch + 1, width: cw - 2, height: ch - 2, rx: 2, fill: css(lab === "B" ? "--s2" : "--s1") }, s),
+          [`${lab} ${lab === "B" ? "Social" : "Functional"}`, `${p.participant_id}, stop ${k}`, `interest ${p.interest[k] ?? "n/a"}, tiredness ${p.fatigue[k] ?? "n/a"}`]); }
+      el("text", { x: L + K * cw + 8, y: i * ch + 12 }, s, pct(p.prop_B) + " B");
+    });
+  }
+  bars($("cStopB"), r.by_stop.map((b) => ({ label: b.stop_no, value: b.p, color: css("--s2"), tip: [pct(b.p), `stop ${b.stop_no} (${b.stop_key})`, `${b.k} of ${b.n} chose B`] })), { ref: 0.5 });
+  lines($("cRatings"), r.by_stop.map((b) => b.stop_no), [{ name: "Interest", color: css("--s3"), ys: r.by_stop.map((b) => b.interest_M) }, { name: "Tiredness", color: css("--s4"), ys: r.by_stop.map((b) => b.fatigue_M) }],
+    { range: [1, 7], ticks: [1, 3, 5, 7], fmt: (t) => Number(t).toFixed(t % 1 ? 1 : 0) });
+  const mc = r.minority_choice_count, np = r.n_people || 1;
+  bars($("cMinority"), Object.keys(mc).map((k) => ({ label: k, value: mc[k] / np, tip: [`${mc[k]} of ${np} participants`, `${k} stop(s) with the less frequent persona`] })), { max: Math.max(0.5, ...Object.values(mc).map((v) => v / np)) * 1.15, ticks: [0, 0.25, 0.5] });
+  const w = [], sp = r.extraversion_median_split || {};
+  if (sp.high) w.push({ label: "Extraversion\nabove median", value: sp.high.p, color: css("--s2"), tip: [pct(sp.high.p), `${sp.high.k} of ${sp.high.n} stops, ${sp.high.n_people} people`] }, { label: "", value: sp.low.p, color: css("--axis"), tip: [pct(sp.low.p), `at or below median: ${sp.low.k} of ${sp.low.n} stops`] });
+  [["interest", "Interest\nabove own mean"], ["fatigue", "Tiredness\nabove own mean"]].forEach(([k, lab]) => { const x = r.within[k]; if (x.above_own_mean.n && x.below_own_mean.n) w.push({ label: lab, value: x.above_own_mean.p, color: css("--s2"), tip: [pct(x.above_own_mean.p), `${x.above_own_mean.k} of ${x.above_own_mean.n} stops`] }, { label: "", value: x.below_own_mean.p, color: css("--axis"), tip: [pct(x.below_own_mean.p), `below: ${x.below_own_mean.k} of ${x.below_own_mean.n} stops`] }); });
+  bars($("cWhy"), w, { groups: 2, b: 44 });
+  $("whyNote").textContent = `Orange: above; grey: at or below. Extraversion ${pv(sp.p)} (between people); interest ${pv(r.within.interest.p)}, tiredness ${pv(r.within.fatigue.p)} (within a person).`;
+  const fp = r.fixed_policy_mismatch;
+  hbars($("cPolicy"), [["mismatch_always_A", "Always A"], ["mismatch_always_B", "Always B"], ["mismatch_modal", "Each person's most\nfrequent persona"]].map(([k, l]) => ({ label: l, value: fp[k].M == null ? null : 1 - fp[k].M, tip: [fp[k].M == null ? "n/a" : pct(1 - fp[k].M), l.replace("\n", " "), `SD ${fp[k].SD}, n ${fp[k].n}`] })));
+  $("policyNote").textContent = `Even the best fixed persona per person is wrong at least once for ${frac(r.people_modal_policy_wrong_at_least_once)} of participants.`;
+  const lg = r.within.logistic && r.within.logistic.coef;
+  table($("rq1tab"), [
+    ["B per person", desc(r.prop_B_per_person)], ["Pattern", `all A ${r.pattern.all_A}, mixed ${r.pattern.mixed}, all B ${r.pattern.all_B} of ${r.pattern.n}`],
+    ["Switches per person", desc(r.switches_per_person)], ["ICC(1) of the choice", r.icc_choice.icc == null ? "n/a" : `${r.icc_choice.icc}, 95% [${r.icc_choice.ci95.join(", ")}]`],
+    ["B rate ~ extraversion", r.between.extraversion.rho == null ? "n/a" : `rho ${r.between.extraversion.rho}, ${pv(r.between.extraversion.p)}`],
+    ["B rate ~ stated preference", r.between.guide_preference.rho == null ? "n/a" : `rho ${r.between.guide_preference.rho}, ${pv(r.between.guide_preference.p)}`],
+    ["Tiredness ~ stop number", r.within.fatigue_by_stop_rmcorr.r == null ? "n/a" : `r ${r.within.fatigue_by_stop_rmcorr.r}, ${pv(r.within.fatigue_by_stop_rmcorr.p)}`],
+    ["Logistic regression", lg ? ["interest_c", "fatigue_c", "stop_no_c"].map((k) => `${k.replace("_c", "")} OR ${lg[k].odds_ratio} (${pv(lg[k].p)})`).join("; ") : "n/a (needs 8+ participants)"]]);
+}
+function rq2(R) {
+  const m = R.rq2;
+  if (!m.ready) { $("nAccTalk").textContent = ""; ["cAcc", "cAccStop", "cAccTalk"].forEach((i) => empty($(i), "Needs at least 3 participants and both labels.")); $("rq2tab").replaceChildren(); $("rq2n").textContent = ""; $("rq2note").textContent = ""; $("lgByStop").replaceChildren(); return; }
+  $("rq2n").textContent = `${m.n_participants} participants, ${m.n_stops} stops, ${m.n_changed_stops} changed`;
+  MODEL["zero-shot"] = (m.llm ? m.llm.replace(/^gpt/, "GPT") : "GPT") + " zero-shot";
+  const items = [];
+  m.order.forEach((k) => ["all", "changed"].forEach((part, j) => { const x = m.models[k][part];
+    items.push({ label: (MODEL[k] || k).replace(" ", "\n"), value: x.accuracy ?? null, ci: x.ci95, color: css(j ? "--s2" : "--s1"), tip: [pct(x.accuracy, 1), `${MODEL[k] || k}, ${part === "all" ? "all stops" : "changed stops"} (n ${x.n})`, x.ci95 ? `95% ${pct(x.ci95[0])} to ${pct(x.ci95[1])}` : ""] }); }));
+  bars($("cAcc"), items, { groups: 2, w: 860, h: 240, ref: 0.5, b: 40, lab: (v) => (v * 100).toFixed(0) });
+  const show = m.order.filter((k) => ["majority", "zero-shot", "zero-shot-claude", "ours", "ours+"].includes(k)), cols = ["--s1", "--s2", "--s3", "--s4", "--s5"];
+  const K = Object.keys(m.models[m.order[0]].by_stop);
+  lines($("cAccStop"), K, show.map((k, i) => ({ name: MODEL[k] || k, color: css(cols[i]), ys: K.map((s) => m.models[k].by_stop[s]) })), { ref: 0.5 });
+  const lg = $("lgByStop"); lg.replaceChildren(); show.forEach((k, i) => { const sp = document.createElement("span"), ic = document.createElement("i"); ic.className = "line"; ic.style.background = `var(${cols[i]})`; sp.appendChild(ic); sp.appendChild(document.createTextNode(MODEL[k] || k)); lg.appendChild(sp); });
+  table($("rq2tab"), m.order.map((k) => { const x = m.models[k]; return [MODEL[k] || k, pct(x.all.accuracy, 1), x.all.ci95 ? `${pct(x.all.ci95[0])}-${pct(x.all.ci95[1])}` : "n/a", pct(x.changed.accuracy, 1), fx(x.all.balanced_accuracy, 3), fx(x.all.macro_f1, 3)]; }),
+    ["Model", "#All stops", "#95% interval", "#Changed", "#Bal. acc.", "#Macro F1"]);
+  const ta = m.by_talk_amount;
+  if (ta && ta.more.n_stops && ta.less.n_stops) {
+    const tk = m.order.filter((k) => ["majority", "words-only", "zero-shot-claude", "ours", "ours+"].includes(k)), ti = [];
+    tk.forEach((k) => [["more", "--s1", "talked more"], ["less", "--axis", "talked less"]].forEach(([g, c, nm]) =>
+      ti.push({ label: (MODEL[k] || k).replace(" ", "\n"), value: ta[g].accuracy[k] ?? null, color: css(c), tip: [pct(ta[g].accuracy[k], 1), `${MODEL[k] || k}, ${nm}`, `${ta[g].n_people} people, ${ta[g].n_stops} stops`] })));
+    bars($("cAccTalk"), ti, { groups: 2, ref: 0.5, b: 40, lab: (v) => (v * 100).toFixed(0) });
+    $("nAccTalk").textContent = `Talked more: ${ta.more.n_people} people, ${ta.more.n_stops} stops. Talked less: ${ta.less.n_people} people, ${ta.less.n_stops} stops. Median ${fx(ta.median_total_words, 0)} words per person.`;
+  } else { empty($("cAccTalk"), "Not computed yet."); $("nAccTalk").textContent = ""; }
+  const lp = R.live_prediction;
+  $("rq2note").textContent = `Ours+ weight on the latest walk, chosen inside each fold: ${Object.entries(m.alpha_chosen_per_fold).filter(([, n]) => n).map(([a, n]) => `${a} (${n} folds)`).join(", ")}. ` +
+    `Prediction logged during the sessions: ${lp.stops_with_prediction ? frac(lp.accuracy) + " correct" : "none yet"}.` +
+    (m.claude_zero_shot ? ` Claude zero-shot was made outside the pipeline (${m.claude_zero_shot.model.join(", ")}; all items in one shuffled file, one run).` : "");
+}
+function rq3(R) {
+  const r = R.rq3, P = R.plot;
+  scatter($("cWords"), P.words_vs_extraversion, "Extraversion (TIPI, 1-7)", "Words per visitor turn");
+  const we = r.words_per_turn.vs_extraversion; $("nWords").textContent = we.rho == null ? "n/a yet" : `Spearman rho ${we.rho}, ${pv(we.p)} (n ${we.n})`;
+  const q = r.questions || {};
+  if (q.user_lines) { scatter($("cQuest"), P.question_rate_vs_interest, "Interest, relative to own mean", "Question rate, relative to own mean"); const c = q.question_rate_vs_interest; $("nQuest").textContent = c.r == null ? "n/a yet" : `within-person r ${c.r}, ${pv(c.p)} (df ${c.df})`; }
+  else { empty($("cQuest"), "Lines are not labelled yet."); $("nQuest").textContent = ""; }
+  scatter($("cLat"), P.latency_vs_fatigue, "Tiredness, relative to own mean", "Median latency (s), relative to own mean");
+  const l = r.latency.stop_median_vs_fatigue; $("nLat").textContent = l.r == null ? "n/a yet" : `within-person r ${l.r}, ${pv(l.p)} (df ${l.df})`;
+  const a = r.response_to_robot_questions, lc = r.label_check || {};
+  const eng = (R.rq2 || {}).engagement || {}, eo = (eng.outcomes || {}).qa_content_questions, sp = eo && eo.by_own_mean, ww = eo && (eo.predictors || {}).walk_words;
+  let walkRow = "n/a";
+  const wq = r.walk_words_to_qa_question, sf = r.signal_by_factor, ws = r.walk_words_by_stop || [];
+  if (sf) {
+    const nm = { words_per_turn: "Words per turn", walk_words: "Words on the walk", walk_questions: "Questions on the walk" };
+    const bt = (c) => (c.rho == null ? "n/a" : `rho ${c.rho}, ${pv(c.p)}`), wi = (c) => (c.within.r == null ? "n/a" : `r ${c.within.r}, ${pv(c.within.p)}` + (c.stop_removed.r == null ? "" : ` (${c.stop_removed.r}, ${pv(c.stop_removed.p)})`));
+    table($("sigtab"), ["words_per_turn", "walk_words", "walk_questions"].filter((k) => sf[k]).map((k) => [nm[k] || k, bt(sf[k].extraversion), wi(sf[k].interest), wi(sf[k].fatigue)]),
+      ["Signal", "Extraversion (between people)", "Interest (within a person)", "Tiredness (within a person)"]);
+  } else $("sigtab").replaceChildren();
+  if (ws.length && ws.some((w) => w.M != null)) {
+    const top = Math.max(5, Math.ceil(Math.max(...ws.map((w) => w.M || 0)) * 1.15 / 5) * 5);
+    bars($("cWalkStop"), ws.map((w) => ({ label: String(w.stop_no), value: w.M ?? null, tip: [fx(w.M, 1) + " words", `Stop ${w.stop_no}, ${w.stop_key}`, `SD ${fx(w.SD, 1)}, n ${w.n}`] })),
+      { max: top, ticks: [0, top / 2, top], fmt: (t) => t.toFixed(0), lab: (v) => v.toFixed(1) });
+    $("nWalkStop").textContent = "The stop order is the same for everyone, so a stop and its place in the tour cannot be told apart.";
+  } else { empty($("cWalkStop")); $("nWalkStop").textContent = ""; }
+  if (sp && sp.above.n && sp.at_or_below.n && sp.diff != null) {
+    bars($("cWalkQ"), [
+      { label: "More words than\nown mean", value: sp.above.p, ci: sp.above.ci95, color: css("--s1"), tip: [pct(sp.above.p), `${sp.above.k} of ${sp.above.n} stops had a question`, sp.above.ci95 ? `95% ${pct(sp.above.ci95[0])} to ${pct(sp.above.ci95[1])}` : ""] },
+      { label: "Own mean\nor fewer", value: sp.at_or_below.p, ci: sp.at_or_below.ci95, color: css("--axis"), tip: [pct(sp.at_or_below.p), `${sp.at_or_below.k} of ${sp.at_or_below.n} stops had a question`, sp.at_or_below.ci95 ? `95% ${pct(sp.at_or_below.ci95[0])} to ${pct(sp.at_or_below.ci95[1])}` : ""] }],
+      { max: Math.max(0.5, sp.above.p, sp.at_or_below.p, (sp.above.ci95 || [0, 0])[1], (sp.at_or_below.ci95 || [0, 0])[1]) * 1.15, ticks: [0, 0.25, 0.5], b: 44 });
+    $("nWalkQ").textContent = `${sp.above.k} of ${sp.above.n} against ${sp.at_or_below.k} of ${sp.at_or_below.n} stops. Difference ${sp.diff == null ? "n/a" : (sp.diff * 100).toFixed(0) + " points"}` +
+      (sp.ci95 ? `, 95% ${(sp.ci95[0] * 100).toFixed(0)} to ${(sp.ci95[1] * 100).toFixed(0)}` : "") + (sp.p_perm != null ? `, ${pv(sp.p_perm)} (stops shuffled inside each person)` : "") +
+      `. Words as a number: within-person r ${ww && ww.within_r != null ? ww.within_r : "n/a"}${sp.within_r_p_perm != null ? ", " + pv(sp.within_r_p_perm) : ""}. ` +
+      `The question count differs across stops for ${sp.people_whose_outcome_varies} of ${sp.n_people} people. ` +
+      (wq && wq.stop_removed && wq.stop_removed.r != null ? `With the stop means removed (stop and its place in the tour held fixed): r ${wq.stop_removed.r}, ${pv(wq.stop_removed.p)}. ` : "") + `Line on each bar: 95% interval (people resampled).`;
+    walkRow = `within-person r ${ww && ww.within_r != null ? ww.within_r : "n/a"}${sp.within_r_p_perm != null ? ", " + pv(sp.within_r_p_perm) : ""}; ${pct(sp.above.p)} against ${pct(sp.at_or_below.p)} of stops`;
+  } else { empty($("cWalkQ"), eng.why ? "Not yet: " + eng.why + "." : (eng.why_no_questions ? "Lines are not labelled yet." : (sp ? "Every stop has the same answer here (question or no question), so there is nothing to compare." : "Not computed yet."))); $("nWalkQ").textContent = ""; }
+  table($("rq3tab"), [
+    ["Words per visitor turn", desc(r.words_per_turn.per_person)], ["Response latency, voice (s)", desc(r.latency.seconds)],
+    ["Turns that cut in on the robot", r.latency.interrupted_turns],
+    ["Visitor questions", q.user_lines ? `${q.content_questions} content, ${q.clarification_questions} clarification of ${q.user_lines} lines` : "n/a"],
+    ["People who asked a question", q.user_lines ? frac(q.people_who_asked_a_content_question) : "n/a"],
+    ["Robot questions answered", a ? `${frac(a.answered)}; minimal ${frac(a.minimal)}; none ${frac(a.ignored_or_no_reply)}` : "n/a"],
+    ["People who answered at least one", a ? frac(a.people_who_answered_at_least_one) : "n/a"],
+    ["Words on the walk ~ question at the stop", walkRow],
+    ["Q&A after the choice (s)", desc(r.qa.qa_seconds)], ["Q&A turns ~ interest", r.qa.qa_user_turns_vs_interest.r == null ? "n/a" : `r ${r.qa.qa_user_turns_vs_interest.r}, ${pv(r.qa.qa_user_turns_vs_interest.p)}`],
+    ["Labels checked by a human", lc.is_question ? `question: kappa ${lc.is_question.kappa} (n ${lc.is_question.n}); reply: kappa ${lc.response.kappa} (n ${lc.response.n})` : "not yet"]]);
+}
+function descr(R) {
+  const t = R.time_minutes, parts = [["before_tour", "Before the tour", "--s1"], ["tour", "Tour", "--s2"], ["post_survey", "Post-survey", "--s3"]];
+  const vals = parts.map(([k]) => t[k].M || 0), tot = vals.reduce((a, b) => a + b, 0);
+  if (!tot) empty($("cTime")); else {
+    const W = 420, s = svg($("cTime"), W, 54); let x = 0;
+    parts.forEach(([k, l, c], i) => { const w = (W - 4) * vals[i] / tot; hit(el("rect", { x: x + 1, y: 8, width: Math.max(0, w - 2), height: 30, rx: 3, fill: css(c) }, s), [`${fx(vals[i], 1)} min`, l, desc(t[k])]); x += w; });
+  }
+  const lg = $("lgTime"); lg.replaceChildren(); parts.forEach(([k, l, c], i) => { const sp = document.createElement("span"), ic = document.createElement("i"); ic.style.background = `var(${c})`; sp.appendChild(ic); sp.appendChild(document.createTextNode(`${l} ${fx(vals[i], 1)} min`)); lg.appendChild(sp); });
+  const s = R.sample, ts = R.time_per_stop_seconds, kv = (o) => Object.entries(o || {}).map(([k, v]) => `${k || "?"} ${v}`).join(", ") || "n/a";
+  table($("desctab"), [
+    ["Sessions analysed", `${s.analysed_sessions} complete (${s.incomplete} incomplete, not analysed)`], ["Why incomplete", kv(s.incomplete_reasons)],
+    ["Left out", `${s.excluded_by_list} by the exclusion list, ${s.extra_sessions_same_person} extra session(s) of the same person`],
+    ["Input / device", `${kv(s.input)} / ${kv(s.device)}`], ["Age", desc(s.age)], ["Gender", kv(s.gender)],
+    ["Session (min)", desc(t.total)], ["Walk per stop (s)", desc(ts.walk_s)], ["Rating / choice per stop (s)", `${desc(ts.rating_s)} / ${desc(ts.choice_s)}`],
+    ["Visitor turns per session", desc(R.talk.user_turns_per_session)], ["Visitor words per session", desc(R.talk.user_words_per_session)],
+    ["Persona line length (words)", `A ${desc(R.manipulation_check.script_words_A)}; B ${desc(R.manipulation_check.script_words_B)}`],
+    ["Page errors", `${R.quality.page_errors_total} in ${R.quality.sessions_with_page_errors} session(s)`]]);
+}
+const ago = (iso) => { if (!iso) return "never"; const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+function status(S) {
+  const f = S.fetch, p = S.pipeline, set = (id, cls, txt) => { const n = $(id); n.replaceChildren(); const d = document.createElement("span"); d.className = "dot " + cls; n.appendChild(d); n.appendChild(document.createTextNode(txt)); };
+  if (!f) $("fetch").textContent = "";
+  else if (!f.enabled) set("fetch", "", "Download off");
+  else set("fetch", f.error ? "bad" : f.last_ok ? "ok" : "busy", f.error ? "Server not reached: " + f.error : `Server checked ${ago(f.last_ok)}, new data ${ago(f.last_change)}`);
+  set("pipe", p.error ? "bad" : p.running ? "busy" : "ok", p.running ? "Computing: " + p.step : p.error ? "Computation failed" : "Metrics " + ago(S.results && S.results.computed_at));
+  $("errBanner").style.display = p.error ? "block" : "none"; $("errBanner").textContent = p.error || "";
+  $("simBanner").style.display = S.banner ? "block" : "none"; if (S.banner) $("simBanner").textContent = S.banner;
+  $("refresh").disabled = p.running || !!S.readonly; $("upd").textContent = "Page updated " + new Date().toLocaleTimeString();
+}
+let lastKey = "", lastX = "";
+async function load() {
+  let S;
+  try { S = await fetch("/api/state?data=" + $("set").value, { cache: "no-store" }).then((r) => r.json()); }
+  catch (e) { $("upd").textContent = "Dashboard server not reached"; $("main").classList.add("stale"); return; }
+  $("main").classList.remove("stale");
+  status(S); tiles(S); sessions(S);
+  const xkey = S.data + JSON.stringify(S.extra || null).length + ":" + ((S.extra && S.extra.usage && S.extra.usage.sum_recorded) || 0);
+  if (xkey !== lastX) { lastX = xkey; extraTabs(S); }   // Time / Tokens / Pre-survey: straight from the session files
+  const key = S.data + (S.results ? S.results.computed_at : "none");
+  if (key === lastKey) return;          // charts only redraw when the numbers changed
+  lastKey = key;
+  if (!S.results) { document.querySelectorAll(".card > div[id^=c]").forEach((n) => empty(n, S.sessions.length ? "Not computed yet." : "No sessions yet.")); ["rq1tab", "rq2tab", "rq3tab", "desctab"].forEach((i) => $(i).replaceChildren()); return; }
+  for (const fn of [rq1, rq2, rq3, descr]) { try { fn(S.results); } catch (e) { console.error(fn.name, e); } }
+}
+$("set").addEventListener("change", () => { lastKey = ""; lastX = ""; load(); });
+$("refresh").addEventListener("click", async () => { $("refresh").disabled = true; await fetch("/api/refresh?data=" + $("set").value, { method: "POST" }); setTimeout(load, 800); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { lastKey = ""; lastX = ""; load(); });
+if (new URLSearchParams(location.search).get("data") === "claude10") $("set").value = "claude10";
+</script>
+<script src="/tabs.js"></script>
+<script>load(); setInterval(load, 10000);</script>
+</body>
+</html>

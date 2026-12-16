@@ -1,0 +1,9 @@
+[Unit]
+Description=Mimi tour: hourly data backup
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

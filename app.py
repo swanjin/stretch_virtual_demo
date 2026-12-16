@@ -4,7 +4,7 @@ Mimi — interactive virtual video tour (Georgia Tech CODA building), v3.
 Collects REAL human data (replacing the synthetic user-agent from the research
 pipeline). Visitors watch the robot tour videos and converse by voice; in
 research mode they pick A/B (FF/AS) — that choice is the label, saved per session under
-data/sessions/. In deploy mode the persona is predicted by "ours": the visitor's turns so far
+data/sessions/. In deploy mode the persona is predicted by "ours": the visitor's walking talk so far
 -> text embedding -> logistic regression (ml/embed_predictor.py, trained by ml/train_ours.py).
 
 Security: the real OPENAI_API_KEY lives ONLY on the server. The browser gets a
@@ -13,13 +13,19 @@ everything else (no key in the browser).
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import queue
 import re
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -50,9 +56,10 @@ for _v in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy"
 openai_client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY", ""))
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 # Search-capable model (Responses API + built-in web_search), used ONLY for at-location Q&A answers.
-# gpt-5.5 grounds far more reliably than gpt-4.1-mini (which fabricates plausible names for obscure facts).
-SEARCH_MODEL = os.environ.get("SEARCH_MODEL", "gpt-5.5")
-REALTIME_MODEL = os.environ.get("REALTIME_MODEL", "gpt-realtime-2")
+# gpt-5.1 since 2026-12-11 (about 2 cents a look-up, one search per question; gpt-5.5 was about 5 cents and the only
+# one that said "not sure" on an unclear question). gpt-4o-mini / gpt-4.1-mini guess instead of searching.
+SEARCH_MODEL = os.environ.get("SEARCH_MODEL", "gpt-5.1")
+REALTIME_MODEL = os.environ.get("REALTIME_MODEL", "gpt-realtime-2.1-mini")
 REALTIME_VOICE = os.environ.get("REALTIME_VOICE", "marin")
 # Natively-streaming transcription model for GA realtime sessions (emits
 # conversation.item.input_audio_transcription.* events). whisper-1 does NOT
@@ -87,6 +94,76 @@ def _no_cache_static(resp):
 
 
 # ---------------------------------------------------------------------------
+# Raw log. Every save request (research mode) is first appended, as received, to
+# data/raw/<session>.jsonl: one line per request with the arrival time and the route. Lines are only
+# ever added. The session file under data/sessions/ is built from the same requests, so if that file is
+# ever damaged or a save route has a bug, the session can be rebuilt from these lines.
+RAW_DIR = DATA_DIR / "raw"
+_RAW_LOCK = threading.Lock()
+_RAW_ROUTES = {"/save_persona_datapoint", "/save_stop_rating", "/save_pre_survey", "/save_post_survey",
+               "/save_session_log", "/save_survey_audio", "/save_consent"}
+
+
+@app.before_request
+def _raw_log():
+    if request.method != "POST" or request.path not in _RAW_ROUTES:
+        return None
+    try:
+        if request.path == "/save_survey_audio":          # the recording is stored as its own file
+            body = {k: request.form.get(k) for k in ("mode", "episode_id", "key", "seconds", "user_name")}
+        else:
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return None
+            if request.path == "/save_consent":           # the signed PDF is stored as its own file
+                body = {k: body.get(k) for k in ("mode", "episode_id", "name", "date")}
+        if str(body.get("mode") or "research").lower() != "research" or not body.get("episode_id"):
+            return None
+        line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
+                           "route": request.path, "body": body}, ensure_ascii=False)
+        with _RAW_LOCK:
+            RAW_DIR.mkdir(parents=True, exist_ok=True)
+            with open(RAW_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', str(body['episode_id']))[:64] or 'unknown'}.jsonl",
+                      "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+    except Exception as e:                                # the raw log must never block a save
+        print(f"[raw] not logged: {e}", flush=True)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# What each OpenAI call of a session used (for the cost per session, shown on the dashboard's Tokens tab).
+# The page sends its session id with every request (header X-Episode, research sessions only); each call made
+# while answering such a request adds one line, route "usage", to that session's raw log (data/raw). Voice
+# replies are not here: the browser talks to OpenAI directly, and their use is in the session's event log.
+def _note_usage(model, *, input=0, cached=0, output=0, searches=0):
+    try:
+        ep = re.sub(r"[^A-Za-z0-9_-]", "", request.headers.get("X-Episode", ""))[:64]
+        if not ep:
+            return
+        line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
+                           "route": "usage", "body": {"episode_id": ep, "path": request.path, "model": model,
+                                                      "input": int(input or 0), "cached": int(cached or 0),
+                                                      "output": int(output or 0), "searches": int(searches or 0)}})
+        with _RAW_LOCK:
+            RAW_DIR.mkdir(parents=True, exist_ok=True)
+            with open(RAW_DIR / f"{ep}.jsonl", "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+    except Exception as e:                                # outside a request, or the disk: never block the reply
+        print(f"[usage] not logged: {e}", flush=True)
+
+
+def _note_chat_usage(model, resp):
+    u = getattr(resp, "usage", None)
+    if u is not None:
+        _note_usage(model, input=getattr(u, "prompt_tokens", 0),
+                    cached=getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0),
+                    output=getattr(u, "completion_tokens", 0))
+
+
+# ---------------------------------------------------------------------------
 # OpenAI helpers
 # ---------------------------------------------------------------------------
 def _have_key() -> bool:
@@ -97,7 +174,9 @@ def chat(messages: List[Dict[str, str]], *, max_tokens: int = 150, temperature: 
     kw: Dict[str, Any] = {"model": OPENAI_MODEL, "messages": messages, "max_tokens": max_tokens}
     if temperature is not None:
         kw["temperature"] = temperature
-    return (openai_client.chat.completions.create(**kw).choices[0].message.content or "").strip()
+    resp = openai_client.chat.completions.create(**kw)
+    _note_chat_usage(OPENAI_MODEL, resp)
+    return (resp.choices[0].message.content or "").strip()
 
 
 SEARCH_GUARDRAIL = (
@@ -125,6 +204,12 @@ def answer_with_search(instruction: str, messages: List[Dict[str, str]]) -> str:
     if SEARCH_MODEL.startswith("gpt-5"):
         kw["reasoning"] = {"effort": "low"}   # reasoning model — keep the lookup quick
     resp = openai_client.responses.create(**kw)
+    u = getattr(resp, "usage", None)
+    if u is not None:
+        _note_usage(SEARCH_MODEL, input=getattr(u, "input_tokens", 0),
+                    cached=getattr(getattr(u, "input_tokens_details", None), "cached_tokens", 0),
+                    output=getattr(u, "output_tokens", 0),
+                    searches=sum(1 for it in (resp.output or []) if getattr(it, "type", "") == "web_search_call"))
     out = resp.output_text or ""
     # web_search adds inline citations + sometimes markdown — strip them (bad for speech / plain chat).
     out = re.sub(r"\s*\(?\[[^\]]*\]\([^)]*\)\)?", "", out)   # [text](url) citations / links
@@ -133,8 +218,31 @@ def answer_with_search(instruction: str, messages: List[Dict[str, str]]) -> str:
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
-def classify_json(prompt: str) -> Dict[str, Any]:
-    raw = chat([{"role": "system", "content": prompt}], max_tokens=120, temperature=0)
+# The A/B opening line (generate_options). gpt-4o-mini wrote stiff lines here (the visitor's words handed back,
+# general statements like "Pasta is a popular choice."), so this one call uses a stronger model. It runs in the
+# background while the visitor rates the stop. On any error the call falls back to OPENAI_MODEL.
+OPENING_MODEL = os.environ.get("OPENING_MODEL", "gpt-5.1")
+
+
+def classify_json(prompt: str, model: str | None = None) -> Dict[str, Any]:
+    raw = ""
+    if model and model != OPENAI_MODEL:
+        try:
+            kw: Dict[str, Any] = dict(model=model, input=prompt, max_output_tokens=400)
+            if model.startswith("gpt-5"):
+                kw["reasoning"] = {"effort": "none" if model.startswith("gpt-5.1") else "low"}
+            resp = openai_client.responses.create(**kw)
+            u = getattr(resp, "usage", None)
+            if u is not None:
+                _note_usage(model, input=getattr(u, "input_tokens", 0),
+                            cached=getattr(getattr(u, "input_tokens_details", None), "cached_tokens", 0),
+                            output=getattr(u, "output_tokens", 0))
+            raw = resp.output_text or ""
+        except Exception as e:
+            print(f"[classify_json] {model} failed, falling back: {e}", flush=True)
+            raw = ""
+    if not raw:
+        raw = chat([{"role": "system", "content": prompt}], max_tokens=120, temperature=0)
     m = re.search(r"\{.*\}", raw, re.DOTALL)
     return json.loads(m.group()) if m else {}
 
@@ -166,7 +274,13 @@ def index():
     if not rater:
         return render_template("index.html", start=True)
     mode = "deploy" if request.args.get("mode") == "deploy" else "research"
-    return render_template("index.html", start=False, rater_id=rater, mode=mode)
+    swap = False
+    if mode == "research":
+        try:
+            swap = _ab_swap(rater, request.args.get("swap"))
+        except Exception as e:
+            print(f"[ab_order] standard order used: {e}", flush=True)
+    return render_template("index.html", start=False, rater_id=rater, mode=mode, ab_swap=swap)
 
 
 @app.route("/video/<video_id>", methods=["GET"])
@@ -180,10 +294,28 @@ def video(video_id: str):
     return send_file(path, mimetype="video/mp4")
 
 
+def _clips() -> Dict[str, str]:
+    """Recorded A / B descriptions (static/clips, made by record_clips.py). A clip is offered only while the
+    text it was recorded from is still the stop's script; after an edit the model reads the line live again."""
+    d = Path(app.static_folder) / "clips"
+    try:
+        man = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    out: Dict[str, str] = {}
+    for name, s in STOPS.items():
+        for k in ("a", "b", "a2", "b2"):   # a2 / b2: practice scripts for the swapped persona order
+            key = f"{name}_{k}"
+            if (man.get(key) or {}).get("text") == str(s.get(k) or "").strip() and (d / f"{key}.wav").exists():
+                out[key] = f"/static/clips/{key}.wav"
+    return out
+
+
 @app.route("/tour_content", methods=["GET"])
 def tour_content():
     return jsonify({"sequence": TOUR_SEQUENCE, "stops": STOPS,
-                    "practice": TOUR.get("practice", []), "farewell_video": TOUR.get("farewell_video")})
+                    "practice": TOUR.get("practice", []), "farewell_video": TOUR.get("farewell_video"),
+                    "robot_facts": TOUR.get("robot_facts", []), "clips": _clips()})
 
 
 # ---------------------------------------------------------------------------
@@ -226,12 +358,82 @@ def chat_route():
     directive = (data.get("directive") or "").strip()
     try:
         if data.get("allow_search"):
-            # Q&A phase only: the model auto web-searches for facts it can't answer from context.
-            return {"ok": True, "assistant": answer_with_search(sys_content, convo)}
+            # Q&A phase only, and the same way as in voice mode: the chat model answers, and it ASKS for a web
+            # search (the web_search function) only when the visitor wants a fact it does not have. Then the page
+            # shows its short filler line ("Let me check that real quick!") and fetches the answer (/chat_search).
+            # The model must pick one of two functions, so it cannot promise a look-up in words and then not make
+            # it (with free text it wrote "Let me check that real quick!" and stopped): reply(text) or web_search(query).
+            resp = openai_client.chat.completions.create(
+                model=OPENAI_MODEL, max_tokens=200, tools=[_REPLY_TOOL, _WEB_SEARCH_TOOL], tool_choice="required",
+                messages=[{"role": "system", "content": sys_content + _TEXT_SEARCH_HINT}] + convo)
+            _note_chat_usage(OPENAI_MODEL, resp)
+            msg = resp.choices[0].message
+            calls = msg.tool_calls or []
+            args = {}
+            if calls:
+                try:
+                    args = json.loads(calls[0].function.arguments or "{}")
+                except Exception:
+                    args = {}
+            if calls and calls[0].function.name == "web_search" and str(args.get("query") or "").strip():
+                return {"ok": True, "assistant": "Let me check that real quick!", "search": {"query": str(args["query"]).strip()}}
+            text = str(args.get("text") or "").strip() if calls and calls[0].function.name == "reply" else (msg.content or "").strip()
+            if not text:   # nothing usable came back: answer the plain way
+                text = chat([{"role": "system", "content": sys_content}] + convo, max_tokens=120)
+            return {"ok": True, "assistant": text}
         messages = [{"role": "system", "content": sys_content}] + convo
         if directive:
             messages.append({"role": "system", "content": directive})
         return {"ok": True, "assistant": chat(messages, max_tokens=120)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}, 200
+
+
+_REPLY_TOOL = {"type": "function", "function": {
+    "name": "reply",
+    "description": "Say your next line to the visitor. Use this for everything that needs no look-up: reactions, small "
+                   "talk, opinions, moving on, and answers that the conversation or your instructions already contain.",
+    "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "the line, exactly as you say it"}},
+                   "required": ["text"]}}}
+_TEXT_SEARCH_HINT = (
+    " You answer by calling exactly ONE function: web_search or reply. Before you choose, check your answer: would "
+    "it state a fact about this place, an object in it, a person, the building, Georgia Tech or the area that is "
+    "NOT written in your instructions or earlier in this conversation? Then you do not know it: call web_search "
+    "with a concise query. This includes what an object is for, why something is there, who runs or works in a "
+    "place, counts, dates and hours. 'Probably', 'likely' and 'typically' answers are guesses and are not allowed. "
+    "For everything else (reactions, opinions, small talk, moving on, a request to guess, things already said) call "
+    "reply. In reply, never say or offer that you will check, look up or search something: either call web_search "
+    "now, or answer without it.")
+_WEB_SEARCH_TOOL = {"type": "function", "function": {
+    "name": "web_search",
+    "description": "Search the web for a current/factual answer you don't know (specific dates, names, numbers, or "
+                   "facts about people, papers, or places). Do NOT use for small talk or opinions.",
+    "parameters": {"type": "object", "properties": {"query": {"type": "string", "description": "concise search query"}},
+                   "required": ["query"]}}}
+
+
+@app.route("/chat_search", methods=["POST"])
+def chat_search_route():
+    """Text mode, second half of a looked-up answer: run the search the chat model asked for (/chat returned
+    "search"), then let the chat model say the answer in its own words, as the voice model does with /search."""
+    if not _have_key():
+        return {"ok": False, "error": "Missing OPENAI_API_KEY"}, 500
+    data = request.get_json(silent=True) or {}
+    q = ((data.get("query") or "")).strip()
+    sys_content = (data.get("instruction") or "").strip() or SYSTEM_PROMPT
+    convo = to_openai_messages(data.get("messages", []))
+    try:
+        result = ""
+        if q:
+            result = answer_with_search(
+                "You are Mimi, a tour-guide robot at Georgia Tech CODA. Briefly answer the visitor's question.",
+                [{"role": "user", "content": q}])
+        result = result or "Sorry, I couldn't find that right now."
+        messages = [{"role": "system", "content": sys_content}] + convo + [{"role": "system", "content":
+            "You have just looked this up for the visitor's last question. Search result: " + result + "\n"
+            "Answer from this result in 1-2 short sentences (if it says it is not certain, say so too), then close "
+            "the way the instructions above say. Do not say that you searched and do not repeat your filler line."}]
+        return {"ok": True, "assistant": chat(messages, max_tokens=150), "result": result}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 200
 
@@ -255,6 +457,28 @@ def search_route():
         return {"ok": False, "error": str(e)}, 200
 
 
+# What Mimi may say about itself when a visitor asks: data/tour_content.json "robot_facts", the same list the
+# page puts into the robot's instructions (app.js systemPrompt). Here it is for the opening words of the A/B
+# line, which answer a question the visitor asked on arrival. Only these facts: anything else is "not sure".
+ROBOT_FACTS = " ".join(TOUR.get("robot_facts") or [
+    "Your name is Mimi. You are a tour-guide robot for the 6th floor of the CODA building at Georgia Tech."])
+ROBOT_FACTS_NUMBERED = "\n".join(f"{i}. {t}" for i, t in enumerate(TOUR.get("robot_facts") or [], 1))
+
+
+def _opening(text, fallback, max_words):
+    """The generated opening line, held to its rules in code: the description follows it at once, so it carries no
+    question and stays short. Sentences with a question mark are dropped; a line over max_words keeps only its
+    first sentence; if that is still too long, or nothing is left, the fallback is used."""
+    s = " ".join(str(text or "").split())
+    parts = [p for p in re.findall(r"[^.!?]+[.!?]*", s) if p.strip() and "?" not in p]
+    s = " ".join(p.strip() for p in parts)
+    if len(s.split()) > max_words and parts:
+        s = parts[0].strip()
+    if not s or len(s.split()) > max_words:
+        return fallback
+    return s if s[-1] in ".!" else s + "."
+
+
 @app.route("/generate_options", methods=["POST"])
 def generate_options():
     """Build FF (Factual-Functional, A) and AS (Anecdotal-Social, B) options server-side."""
@@ -271,18 +495,77 @@ def generate_options():
         # visitor, so the A/B contrast is controlled. Only the short opening nod to the visitor's last
         # words is generated, one per persona.
         nod_a, nod_b = "Okay.", "Oh, nice!"
+        # The robot's line the visitor was answering: the opening line continues that exchange.
+        asked_by_robot = ""
+        for m in reversed(data.get("messages") or []):
+            if isinstance(m, dict) and m.get("role") == "assistant" and (m.get("text") or "").strip():
+                asked_by_robot = " ".join(str(m["text"]).split())[-300:]
+                break
         if recent:
             try:
+                # The model first says whether the visitor asked something and whether the robot's facts hold the
+                # answer, then writes the line. "asked + unknown" gets fixed words here, so a guess never goes out.
                 j = classify_json(
-                    "A tour-guide robot has just arrived at a stop. Before it introduces the place, it gives a "
-                    "short nod to what the visitor just said. Write that nod twice, in spoken English.\n"
-                    f'Visitor just said: "{recent}"\n'
-                    "a: neutral and matter-of-fact, 1-4 words, no emotion (e.g. \"Okay.\", \"Got it.\", \"I see.\").\n"
-                    "b: warm and personal, at most 10 words, reacting to the content of what they said.\n"
-                    "Neither may contain a question, a place name, or a description of any place.\n"
-                    'Respond ONLY with JSON: {"a": "...", "b": "..."}')
-                nod_a = (str(j.get("a") or "").strip() or nod_a)[:60]
-                nod_b = (str(j.get("b") or "").strip() or nod_b)[:120]
+                    "A tour-guide robot has just arrived at a stop. Before it introduces the place it says ONE short "
+                    "opening line in reply to what the visitor just said. Spoken English.\n"
+                    + (f'The robot had just said: "{asked_by_robot}"\n' if asked_by_robot else "")
+                    + f'Visitor just said: "{recent}"\n'
+                    "What the robot knows about itself, one numbered item per topic ('you' = the robot):\n"
+                    f"{ROBOT_FACTS_NUMBERED}\n"
+                    "Step 1 - asked: true only when the visitor asks the robot something or asks it to do something. A "
+                    "statement, an answer to the robot's own question, or a bare \"yeah\" is false. question: when asked "
+                    "is true, copy that question or request word for word "
+                    "(about the robot itself or anything else); \"\" when asked is false. If there are several, take the "
+                    "last one.\n"
+                    "Step 2 - fact: the number of the ONE item whose topic is what that question asks about. 0 when no "
+                    "item is about it, and 0 when asked is false. Never pick an item on a different topic just "
+                    "because it is also about the robot. Weight, height, speed, battery, price and other measurements "
+                    "are 0 unless written. Do NOT guess a number, a maker, an ability or anything not written.\n"
+                    "Step 3 - write the opening line twice:\n"
+                    "- asked false: BOTH lines are what a human guide would say next after hearing that answer: a short "
+                    "remark TO the visitor about THEIR answer (their situation, habit or view), in the robot's own "
+                    "words. Rules for both:\n"
+                    "  * Do NOT hand the visitor's words back: their phrase plus \"got it\", \"understood\", \"I see\", "
+                    "\"okay\" or plus praise sounds like a recording. Rephrase, or say what follows from it.\n"
+                    "  * Do NOT make a general statement about the world (\"X is a popular choice\", \"X can be "
+                    "fun\"), and do NOT claim experiences, habits or tastes of the robot.\n"
+                    "  * Use \"you\" or \"that\" naturally; contractions are fine. No new topic, no advice.\n"
+                    "  The two lines must be clearly different in manner, so a listener can tell the two guides apart "
+                    "from this one line:\n"
+                    "  a = DRY and brief: 2-6 words that note the point as a plain fact, the way a busy professional "
+                    "would. No interjection (ah, oh, gotcha, wow, nice), no praise, no feeling, opinion or sympathy "
+                    "(nice, great, cool, love, fun, interesting, sounds, makes sense), no exclamation mark, no "
+                    "\"for you\".\n"
+                    "  b = WARM and personal: ONE sentence of 6-12 words that shows feeling about the visitor (delight, "
+                    "sympathy, shared enthusiasm), usually with an interjection and an exclamation mark.\n"
+                    "  Examples (robot asked / visitor said -> a | b):\n"
+                    "  \"on your own or with others?\" / \"I just by myself\" -> \"A solo break, then.\" | \"Aw, a "
+                    "little time just for you, I like that!\"\n"
+                    "  \"sleek workspace or community space?\" / \"Yeah more sleek and clean\" -> \"More of a "
+                    "workspace, then.\" | \"Right? It feels so neat in here, I love it!\"\n"
+                    "  \"what brought you back?\" / \"I came here as a business trip\" -> \"Here for work, "
+                    "then.\" | \"Oh, so work brought you our way, welcome back!\"\n"
+                    "  \"do you drink coffee?\" / \"Like three cups a day\" -> \"A daily habit.\" | \"Wow, you "
+                    "really run on coffee, don't you!\"\n"
+                    "  \"stairs or elevator?\" / \"Elevator, my knee is not great\" -> \"Elevator it is.\" | \"Oh no, "
+                    "we'll go easy on that knee today!\"\n"
+                    "  Write new lines for this visitor; do not copy an example unless it truly fits. Vary how a line "
+                    "begins.\n"
+                    "  Only when their words have nothing to pick up (a bare \"yeah\", \"okay\", \"hmm\"): a = \"Okay.\", "
+                    "b = \"Oh, nice!\"\n"
+                    "- asked true, fact above 0: BOTH a and b must state the answer, taken from THAT item only and from "
+                    "no other item; a nod alone is wrong. When the item says what to reply (for example that the "
+                    "researcher can answer afterwards), that reply is the answer. a = the plain answer, one sentence, "
+                    "at most 15 words, no emotion. b = the same answer said warmly, one sentence, at most 20 words; it "
+                    "may also react to the other things they said. Do not make the item stronger than it is written.\n"
+                    "- asked true, fact 0: a = \"Not sure, actually.\"; b = a warm, short way to say you are not sure.\n"
+                    "Neither a nor b may contain a question or describe any place.\n"
+                    'Respond ONLY with JSON: {"asked": true/false, "question": "...", "fact": 0, "a": "...", "b": "..."}',
+                    model=OPENING_MODEL)
+                nod_a = _opening(j.get("a"), nod_a, 16 if j.get("asked") is True else 8)
+                nod_b = _opening(j.get("b"), nod_b, 22 if j.get("asked") is True else 14)
+                if j.get("asked") is True and str(j.get("fact")).strip() in ("0", "None", ""):
+                    nod_a, nod_b = "Not sure, actually.", "Hmm, I'm actually not sure about that one!"
             except Exception:
                 pass
         return {"ok": True, "options": {"functional": f"{nod_a} {stop['a']}", "social": f"{nod_b} {stop['b']}"}}
@@ -330,34 +613,49 @@ def check_proceed():
         return {"ok": False, "error": "Missing OPENAI_API_KEY"}, 500
     data = request.get_json(silent=True) or {}
     robot, user = data.get("robot_message", ""), data.get("user_message", "")
+    # decision: "proceed" (start the walk), "stay", or "unclear" (the reply cannot be understood, e.g. speech
+    # recognition misheard it). What the page does with "unclear" depends on the moment: at the start of the
+    # tour it starts the tour; at a stop it waits for a second unclear reply in a row. wants_to_proceed is kept
+    # for older pages still open in a browser.
     if not robot or not user:
-        return {"ok": True, "wants_to_proceed": False}
-    prompt = (
-        "In a guided building tour, decide whether the visitor wants to ADVANCE the tour right now — "
-        "i.e. START the tour, or MOVE ON to the next stop. Use the LAST robot message as context and "
-        "judge the visitor's reply by meaning, not keywords.\n"
-        f'Robot: "{robot}"\nUser: "{user}"\n'
-        "Decide with these rules (in order):\n"
-        "1) CRITICAL — ambiguous 'yes' to a DOUBLE question: if the robot asked BOTH options at once — e.g. "
-        "'do you have any questions about this spot, OR would you like to move on?' — then a bare affirmative "
-        "('yes', 'yeah', 'sure', 'okay') is AMBIGUOUS and most likely means 'yes, I have a "
-        "question', so set wants_to_proceed = FALSE. Set true ONLY if the visitor clearly chooses moving on or "
-        "says they're done (see rule 3).\n"
-        "2) If the robot offered a SIMPLE yes/no to start or continue (e.g. 'would you like a tour?', 'shall we "
-        "head to the next stop?', 'ready to move on?') and the visitor AGREES (yes / sure / sounds good), "
-        "set wants_to_proceed = true.\n"
-        "3) If the visitor THEMSELVES asks to get going / skip ahead (e.g. 'let's go', 'next', 'show me the next "
-        "one') OR clearly says they're DONE with this spot ('no more questions', \"I'm good\", 'nothing else'), "
-        "set wants_to_proceed = true.\n"
-        "4) Otherwise FALSE — especially when the visitor is simply ANSWERING the robot's small-talk or a topical "
-        "question, even enthusiastically (robot: 'what do you do to relax?' -> 'I love working out!' is NOT "
-        "moving on), or is asking about the current stop, declining, or stalling.\n"
-        'Respond ONLY with JSON: {"wants_to_proceed": true/false}.'
+        return {"ok": True, "decision": "stay", "wants_to_proceed": False}
+    head = (
+        "In a guided building tour a robot guide is talking with a visitor. Use the LAST robot message as context "
+        "and judge the visitor's reply by meaning, not keywords. The reply may come from speech recognition and "
+        "can be misheard.\n"
+        f'Robot: "{robot}"\nVisitor: "{user}"\n'
     )
+    if data.get("phase") == "pretour":
+        rules = (
+            "The robot has offered to START the tour. Classify the reply:\n"
+            '- "stay": the visitor clearly DECLINES or asks to wait (no / not now / hold on), or asks the robot a '
+            "question or asks for something before starting.\n"
+            '- "proceed": the visitor agrees in any way (yes / sure / okay / sounds good / let\'s go) or asks to get going.\n'
+            '- "unclear": the reply cannot be understood or does not respond to the offer at all (garbled or misheard '
+            "speech, a fragment, unrelated words).\n"
+        )
+    else:
+        rules = (
+            "The visitor is at a stop and can ask about it or move on to the next stop. Classify the reply:\n"
+            '- "proceed": the visitor clearly chooses to move on or says they are DONE with this spot (no more questions / '
+            "I'm good / nothing else / let's go / next). A plain 'no' in reply to 'any questions, or shall we move on?' "
+            "means no questions, so it is proceed. If the robot asked a SIMPLE yes/no ('shall we head to the next stop?', "
+            "'ready to move on?') and the visitor agrees, it is proceed.\n"
+            '- "stay": the visitor asks a question, comments on the place, answers a question the robot asked, asks to wait or '
+            "to stay, or declines to move on. CRITICAL: if the robot asked BOTH options at once ('do you have any questions "
+            "about this spot, OR would you like to move on?') a bare 'yes' / 'yeah' / 'sure' / 'okay' is ambiguous and most "
+            "likely means 'yes, I have a question', so it is stay.\n"
+            '- "unclear": the reply cannot be understood (garbled or misheard speech, a fragment, unrelated words) and you '
+            "cannot tell whether it is a question or a wish to move on.\n"
+        )
+    prompt = head + rules + 'Respond ONLY with JSON: {"decision": "proceed" | "stay" | "unclear"}.'
     try:
-        return {"ok": True, "wants_to_proceed": bool(classify_json(prompt).get("wants_to_proceed", False))}
+        dec = str(classify_json(prompt).get("decision", "stay")).strip().lower()
+        if dec not in ("proceed", "stay", "unclear"):
+            dec = "stay"
+        return {"ok": True, "decision": dec, "wants_to_proceed": dec == "proceed"}
     except Exception as e:
-        return {"ok": True, "wants_to_proceed": False, "error": str(e)}
+        return {"ok": True, "decision": "stay", "wants_to_proceed": False, "error": str(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -367,7 +665,7 @@ _ours = None
 
 
 def get_ours():
-    """Deploy predictor "ours": joined visitor turns -> text-embedding-3-small 64-d -> logistic (ml/embed_predictor.py)."""
+    """Deploy predictor "ours+": walking talk (earlier walks, this walk) -> text-embedding-3-small 64-d -> logistic (ml/embed_predictor.py)."""
     global _ours
     if _ours is None:
         from embed_predictor import EmbedPredictor
@@ -379,14 +677,32 @@ def get_ours():
 def predict_persona():
     data = request.json or {}
     try:
-        turns = data.get("transcript") or []
-        users = [t.get("text", "") for t in turns if t.get("role") == "user"]  # visitor turns only
+        walk = data.get("walk")
+        if isinstance(walk, dict):   # walking talk only: {"past": [...], "current": [...]}
+            txt = lambda k: [str(x) for x in (walk.get(k) or []) if isinstance(x, str)]
+            return {"ok": True, **get_ours().predict(past=txt("past"), current=txt("current"))}
+        turns = data.get("transcript") or []   # a page loaded before the walking-talk change
+        users = [t.get("text", "") for t in turns if t.get("role") == "user"]
         return {"ok": True, **get_ours().predict(users)}
     except Exception as e:
         return {"ok": False, "error": str(e)}, 500
 
 
+# The three routes below read a session file, change it and write it back. Two requests for the same
+# session can arrive together (e.g. a save on "Next" and the final "Submit"), so they run one at a time.
+_SESSION_LOCK = threading.Lock()
+
+
+def _session_locked(fn):
+    @wraps(fn)
+    def inner(*a, **k):
+        with _SESSION_LOCK:
+            return fn(*a, **k)
+    return inner
+
+
 @app.route("/save_persona_datapoint", methods=["POST"])
+@_session_locked
 def save_persona_datapoint():
     data = request.json or {}
     if str(data.get("mode", "research")).lower() != "research":
@@ -402,7 +718,15 @@ def save_persona_datapoint():
                   "transcript": data.get("transcript", []),
                   # visitor turns BEFORE this stop's choice = exactly the model input for this label
                   "visitor_turns": data.get("visitor_turns"),
-                  "label": data["label"], "predicted_label": data.get("predicted_label"),
+                  # walking talk only = the model input: {"past": lines on earlier walks, "current": lines on this walk}
+                  "walk_turns": ({k: [str(x) for x in (data["walk_turns"].get(k) or []) if isinstance(x, str)] for k in ("past", "current")}
+                                 if isinstance(data.get("walk_turns"), dict) else None),
+                  "label": data["label"],
+                  # what the predictor said at this stop (logged only; never shown or used in research mode)
+                  "predicted_label": data.get("predicted_label") if data.get("predicted_label") in ("A", "B") else None,
+                  "predicted": {k: v for k, v in (data.get("predicted") or {}).items()
+                                if isinstance(v, (int, float, bool, str)) and len(str(v)) < 80}
+                               if isinstance(data.get("predicted"), dict) else None,
                   # 1-7 self-reports asked right before this stop's persona box (None if skipped)
                   "interest": _likert(data.get("interest")), "fatigue": _likert(data.get("fatigue")),
                   "created_at": created_at}
@@ -434,7 +758,7 @@ def save_persona_datapoint():
         else:
             stops.append(stop_entry)
         stops.sort(key=lambda s: int(s["stop_id"]) if str(s.get("stop_id", "")).isdigit() else 999)
-        path.write_text(json.dumps(ep, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_ep(path, ep)
     except Exception as e:
         return {"ok": False, "error": f"persist failed: {e}"}, 500
 
@@ -451,6 +775,7 @@ def _likert(v):
 
 
 @app.route("/save_stop_rating", methods=["POST"])
+@_session_locked
 def save_stop_rating():
     """Interest / tiredness ratings asked before each persona box (practice stop included).
     Stored in the session file under "ratings", one entry per stop."""
@@ -484,10 +809,482 @@ def save_stop_rating():
         ratings = [r for r in ep.get("ratings", []) if r.get("stop_name") != entry["stop_name"]]
         ratings.append(entry)
         ep["ratings"] = ratings
-        path.write_text(json.dumps(ep, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_ep(path, ep)
     except Exception as e:
         return {"ok": False, "error": f"persist failed: {e}"}, 500
     return {"ok": True, "created_at": created_at}
+
+
+@app.route("/save_pre_survey", methods=["POST"])
+@_session_locked
+def save_pre_survey():
+    """Pre-survey shown before the consent form: about-you items and the ten TIPI items (1-7).
+    Stored in the session file under "pre_survey"; each save replaces the one before ("completed" is
+    true once every question was answered). The Big Five scores follow Gosling et al. (2003):
+    each trait is the mean of one item and one reverse-scored item."""
+    data = request.json or {}
+    if str(data.get("mode", "research")).lower() != "research":
+        return {"ok": False, "error": "The pre-survey is only saved in research mode."}, 403
+    a = data.get("answers")
+    if not data.get("episode_id") or not isinstance(a, dict):
+        return {"ok": False, "error": "Need episode_id and answers."}, 400
+
+    def s(v, n):
+        return None if v is None else str(v)[:n]
+
+    def i(v, lo, hi):
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            return None
+        return v if lo <= v <= hi else None
+
+    tipi = [i(v, 1, 7) for v in (a.get("tipi") or [])[:10]]
+    tipi += [None] * (10 - len(tipi))
+    big5 = None
+    if all(v is not None for v in tipi):
+        r = lambda v: 8 - v
+        big5 = {"extraversion": (tipi[0] + r(tipi[5])) / 2, "agreeableness": (r(tipi[1]) + tipi[6]) / 2,
+                "conscientiousness": (tipi[2] + r(tipi[7])) / 2, "emotional_stability": (r(tipi[3]) + tipi[8]) / 2,
+                "openness": (tipi[4] + r(tipi[9])) / 2}
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entry = {"completed": bool(data.get("completed")), "full_name": s(a.get("full_name") or data.get("user_name"), 80), "email": s(a.get("email"), 120),
+             "age": i(a.get("age"), 1, 120),
+             "gender": a.get("gender") if a.get("gender") in ("Male", "Female", "Prefer not to say") else None,
+             "robot_experience": a.get("robot_experience") if a.get("robot_experience") in ("Yes", "No") else None,
+             "coda_familiarity": i(a.get("coda_familiarity"), 1, 7), "guide_preference": i(a.get("guide_preference"), 1, 7),
+             "tipi": tipi, "big5": big5, "created_at": created_at}
+    try:
+        ep_id = data["episode_id"]
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
+        sess_dir = DATA_DIR / "sessions"
+        sess_dir.mkdir(exist_ok=True)
+        path = sess_dir / f"web_episodes_{safe_id}.json"
+        ep = None
+        if path.exists():
+            try:
+                ep = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            ep = {"episode_id": ep_id,
+                  "user_name": data.get("user_name") or f"web_user_{str(ep_id)[:8]}",
+                  "user_profile": "Collected from web UI session", "stops": []}
+        ep["pre_survey"] = entry
+        _write_ep(path, ep)
+    except Exception as e:
+        return {"ok": False, "error": f"persist failed: {e}"}, 500
+    return {"ok": True, "created_at": created_at}
+
+
+@app.route("/save_post_survey", methods=["POST"])
+@_session_locked
+def save_post_survey():
+    """Post-survey shown after End Tour: the open-ended answers, plus the persona choices the participant
+    was shown. Stored in the session file under "post_survey"; each save replaces the one before
+    (the page saves on every part, "completed" is true only for the final Submit)."""
+    data = request.json or {}
+    if str(data.get("mode", "research")).lower() != "research":
+        return {"ok": False, "error": "The post-survey is only saved in research mode."}, 403
+    if not data.get("episode_id") or not isinstance(data.get("answers"), list):
+        return {"ok": False, "error": "Need episode_id and answers."}, 400
+    created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    answers = [{"key": str(a.get("key", ""))[:40], "question": str(a.get("question", ""))[:600],
+                "shown": bool(a.get("shown", True)), "answer": str(a.get("answer", ""))[:6000],
+                "has_audio": bool(a.get("has_audio"))}   # the recording itself: ep["post_survey_audio"][key]
+               for a in data["answers"][:30] if isinstance(a, dict)]
+    choices = [{"stop_id": c.get("stop_id"), "stop_name": str(c.get("stop_name", ""))[:80],
+                "label": c.get("label") if c.get("label") in ("A", "B") else None}
+               for c in (data.get("choices") or [])[:40] if isinstance(c, dict)]
+    entry = {"completed": bool(data.get("completed")), "part": data.get("part"),
+             "modality": data.get("modality", "unknown"),
+             "count_A": data.get("count_A"), "count_B": data.get("count_B"), "switched": bool(data.get("switched")),
+             "ended_early": bool(data.get("ended_early")),   # a time or token limit stopped the tour before the last stop
+             "choices": choices, "answers": answers, "created_at": created_at}
+    try:
+        ep_id = data["episode_id"]
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
+        sess_dir = DATA_DIR / "sessions"
+        sess_dir.mkdir(exist_ok=True)
+        path = sess_dir / f"web_episodes_{safe_id}.json"
+        ep = None
+        if path.exists():
+            try:
+                ep = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            ep = {"episode_id": ep_id,
+                  "user_name": data.get("user_name", f"web_user_{str(ep_id)[:8]}"),
+                  "user_profile": data.get("user_profile", "Collected from web UI session"),
+                  "stops": []}
+        ep["post_survey"] = entry
+        _write_ep(path, ep)
+    except Exception as e:
+        return {"ok": False, "error": f"persist failed: {e}"}, 500
+    return {"ok": True, "created_at": created_at}
+
+
+# ---------------------------------------------------------------------------
+# Post-survey voice answers. The page records each answer as a 16 kHz mono WAV and uploads it here.
+# The file is kept under data/survey_audio/<session>/<question key>.wav (git-ignored, like the rest of
+# data/), and the session file gets ep["post_survey_audio"][key] = {file, seconds, stt_status,
+# transcript, ...}. Transcription is done by the STT sidecar (stt_server.py); while it is not running
+# the entry stays "pending" and is retried, so no recording is lost.
+SURVEY_AUDIO_DIR = DATA_DIR / "survey_audio"
+STT_URL = os.environ.get("STT_URL", "http://127.0.0.1:5006")
+# STT_URL=off (a server without a GPU): recordings are only stored, as "pending". They are downloaded
+# with fetch_data.py and transcribed on the lab machine with stt_batch.py.
+STT_ENABLED = STT_URL.strip().lower() not in ("", "off", "none", "0")
+_STT_JOBS: "queue.Queue[tuple]" = queue.Queue()
+_STT_STARTED = threading.Event()
+
+
+def _replace(tmp, dest):
+    """os.replace, retried: a sync client (Dropbox) can hold the file for a moment on Windows."""
+    for i in range(20):
+        try:
+            os.replace(tmp, dest)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.25)
+
+
+def _safe_ep(ep_id) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
+
+
+# Participant IDs. Each person gets P001, P002, ... the first time one of their session files is written.
+# The ID goes into the session file ("participant_id"); the name -> ID table is kept apart from the
+# session files in data/participants/registry.json. The same name (case and spacing ignored) gets the
+# same ID again. Test names (zz...) and unnamed sessions get no ID.
+PARTICIPANT_FILE = DATA_DIR / "participants" / "registry.json"
+_PID_LOCK = threading.Lock()
+
+
+def _participant_id(name, ep_id):
+    key = re.sub(r"\s+", " ", str(name or "")).strip().lower()
+    if not key or key.startswith("zz") or key.startswith("web_user_"):
+        return None
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    with _PID_LOCK:
+        reg = {"people": []}
+        if PARTICIPANT_FILE.exists():
+            reg = json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8"))   # unreadable: raise, never renumber
+        people = reg.setdefault("people", [])
+        me = next((p for p in people if p.get("key") == key), None)
+        if me is None:
+            given = re.fullmatch(r"p(\d{3})", key)                # the researcher typed an ID as the name
+            used = {p.get("participant_id") for p in people}
+            if given and key.upper() not in used:
+                pid = key.upper()
+            else:
+                n = max([int(u[1:]) for u in used if u and re.fullmatch(r"P\d{3,}", u)] + [0]) + 1
+                pid = f"P{n:03d}"
+            me = {"participant_id": pid, "key": key, "name": str(name).strip()[:120], "episodes": [], "created_at": now}
+            people.append(me)
+        if ep_id and str(ep_id) not in me["episodes"]:
+            me["episodes"].append(str(ep_id))
+        elif ep_id:
+            return me["participant_id"]
+        PARTICIPANT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = PARTICIPANT_FILE.with_name(PARTICIPANT_FILE.name + ".part")
+        tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+        _replace(tmp, PARTICIPANT_FILE)
+        return me["participant_id"]
+
+
+# Order of the two personas on the screen, counterbalanced BETWEEN participants. The data always says
+# A = Functional, B = Social. What changes is what the participant sees:
+#   standard: left "A" = Functional, right "B" = Social   (P001 and P002 ran like this)
+#   swapped:  left "A" = Social,     right "B" = Functional
+# and the same order is used for that person in the practice and in the main tour. A new person gets the
+# order that fewer people have had so far (a tie: standard), so the two stay balanced; people already in the
+# registry without an entry here count as standard. Kept by name in data/participants/ab_order.json; the
+# session file gets "ab_order". Test names (zz...) are not counted: standard unless the URL has ?swap=1.
+AB_ORDER_FILE = DATA_DIR / "participants" / "ab_order.json"
+
+
+def _name_key(name):
+    return re.sub(r"\s+", " ", str(name or "")).strip().lower()
+
+
+def _ab_swap(name, forced=None, assign=True):
+    key = _name_key(name)
+    if not key or key.startswith("zz") or key.startswith("web_user_"):
+        return str(forced or "") == "1"
+    with _PID_LOCK:
+        orders = {}
+        if AB_ORDER_FILE.exists():
+            orders = json.loads(AB_ORDER_FILE.read_text(encoding="utf-8")).get("people", {})
+        if key in orders:
+            return bool(orders[key].get("swap"))
+        if not assign:
+            return False
+        known = set()
+        if PARTICIPANT_FILE.exists():
+            known = {p.get("key") for p in json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", [])}
+        swapped = sum(1 for v in orders.values() if v.get("swap"))
+        standard = sum(1 for v in orders.values() if not v.get("swap")) + len(known - set(orders))
+        swap = swapped < standard and key not in known   # someone who already took part without an entry ran the standard order
+        orders[key] = {"swap": swap, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        AB_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = AB_ORDER_FILE.with_name(AB_ORDER_FILE.name + ".part")
+        tmp.write_text(json.dumps({"people": orders}, ensure_ascii=False, indent=2), encoding="utf-8")
+        _replace(tmp, AB_ORDER_FILE)
+        return swap
+
+
+def _write_ep(path, ep):
+    """Write a session file: stamp the participant ID, write to a temporary file, then swap it in, so a
+    crash in the middle of a write cannot leave a half-written session file."""
+    if not ep.get("participant_id"):
+        try:
+            pid = _participant_id(ep.get("user_name"), ep.get("episode_id"))
+            if pid:
+                ep["participant_id"] = pid
+        except Exception as e:
+            print(f"[participants] no ID assigned: {e}", flush=True)
+    if not ep.get("ab_order"):
+        try:
+            if _name_key(ep.get("user_name")).startswith("zz"):
+                q = str(((ep.get("log") or {}).get("client") or {}).get("ab_order") or "")
+                if q:
+                    ep["ab_order"] = q
+            else:
+                ep["ab_order"] = "swapped" if _ab_swap(ep.get("user_name"), assign=False) else "standard"
+        except Exception as e:
+            print(f"[ab_order] not stamped: {e}", flush=True)
+    tmp = path.with_name(f"{path.name}.{threading.get_ident()}.part")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(ep, ensure_ascii=False, indent=2))
+        f.flush()
+        os.fsync(f.fileno())
+    _replace(tmp, path)
+
+
+def _edit_survey_audio(ep_id, fn, create=None):
+    """Run fn(ep["post_survey_audio"]) on the session file under the session lock and write it back."""
+    with _SESSION_LOCK:
+        sess_dir = DATA_DIR / "sessions"
+        sess_dir.mkdir(exist_ok=True)
+        path = sess_dir / f"web_episodes_{_safe_ep(ep_id)}.json"
+        ep = None
+        if path.exists():
+            try:
+                ep = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            if create is None:
+                return
+            ep = create
+        fn(ep.setdefault("post_survey_audio", {}))
+        _write_ep(path, ep)
+
+
+def _stt_worker():
+    while True:
+        ep_id, key, token, wav = _STT_JOBS.get()
+        upd = None
+        try:
+            req = urllib.request.Request(STT_URL + "/transcribe", data=json.dumps({"path": str(wav)}).encode("utf-8"),
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=900) as r:
+                out = json.loads(r.read().decode("utf-8"))
+            upd = {"stt_status": "done", "transcript": str(out.get("text", "")), "stt_model": out.get("model"),
+                   "transcribed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        except urllib.error.HTTPError as e:   # the sidecar answered with an error for this file
+            try:
+                msg = json.loads(e.read().decode("utf-8")).get("error", "")
+            except Exception:
+                msg = str(e)
+            upd = {"stt_status": "error", "stt_error": str(msg)[:300]}
+        except Exception:   # sidecar not running or not reachable: keep "pending", try again later
+            time.sleep(30)
+            _STT_JOBS.put((ep_id, key, token, wav))
+            continue
+
+        def apply(d, key=key, token=token, upd=upd):
+            if isinstance(d.get(key), dict) and d[key].get("uploaded_at") == token:   # not re-recorded meanwhile
+                d[key].pop("stt_error", None)
+                d[key].update(upd)
+        try:
+            _edit_survey_audio(ep_id, apply)
+        except Exception as e:
+            print(f"[stt] could not store the transcript for {ep_id}/{key}: {e}", flush=True)
+
+
+def _stt_start():
+    """Start the worker once, and queue every recording that is still waiting for a transcript."""
+    if not STT_ENABLED or _STT_STARTED.is_set():
+        return
+    _STT_STARTED.set()
+    threading.Thread(target=_stt_worker, daemon=True).start()
+    try:
+        for p in sorted((DATA_DIR / "sessions").glob("web_episodes_*.json")):
+            try:
+                ep = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            for key, a in (ep.get("post_survey_audio") or {}).items():
+                wav = SURVEY_AUDIO_DIR / str(a.get("file", "")) if isinstance(a, dict) else None
+                if wav and a.get("stt_status") == "pending" and wav.is_file():
+                    _STT_JOBS.put((ep.get("episode_id"), key, a.get("uploaded_at"), wav))
+    except Exception as e:
+        print(f"[stt] pending scan failed: {e}", flush=True)
+
+
+@app.route("/save_survey_audio", methods=["POST"])
+def save_survey_audio():
+    """One recorded post-survey answer (multipart: episode_id, key, seconds, file = WAV).
+    A new recording for the same question replaces the earlier one."""
+    f = request.files.get("file")
+    ep_id = request.form.get("episode_id", "")
+    key = request.form.get("key", "")
+    if str(request.form.get("mode", "research")).lower() != "research":
+        return {"ok": False, "error": "Recordings are only saved in research mode."}, 403
+    if not f or not ep_id or not re.fullmatch(r"[a-z0-9_]{1,40}", key):
+        return {"ok": False, "error": "Need episode_id, key and file."}, 400
+    blob = f.read(40 * 1024 * 1024 + 1)
+    if len(blob) > 40 * 1024 * 1024:
+        return {"ok": False, "error": "Recording is too long."}, 413
+    if len(blob) < 44 or blob[:4] != b"RIFF" or blob[8:12] != b"WAVE":
+        return {"ok": False, "error": "Expected a WAV file."}, 400
+    try:
+        seconds = round(max(0.0, min(float(request.form.get("seconds", 0)), 3600.0)), 2)
+    except ValueError:
+        seconds = 0.0
+    token = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + f"-{time.time_ns() % 1000000:06d}"
+    try:
+        folder = SURVEY_AUDIO_DIR / _safe_ep(ep_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        wav = folder / f"{key}.wav"
+        tmp = folder / f"{key}.wav.part"
+        tmp.write_bytes(blob)
+        _replace(tmp, wav)
+        entry = {"file": f"{_safe_ep(ep_id)}/{key}.wav", "seconds": seconds, "bytes": len(blob),
+                 "uploaded_at": token, "stt_status": "pending", "transcript": None}
+        _edit_survey_audio(ep_id, lambda d: d.__setitem__(key, entry),
+                           create={"episode_id": ep_id,
+                                   "user_name": request.form.get("user_name") or f"web_user_{str(ep_id)[:8]}",
+                                   "user_profile": "Collected from web UI session", "stops": []})
+    except Exception as e:
+        return {"ok": False, "error": f"persist failed: {e}"}, 500
+    if STT_ENABLED:
+        _stt_start()
+        _STT_JOBS.put((ep_id, key, token, wav))
+    return {"ok": True, "uploaded_at": token}
+
+
+# Download of the collected data (sessions, survey recordings, signed consents) as one zip, for a server
+# whose files cannot be reached otherwise. Off unless ADMIN_KEY is set in the environment; the key is
+# sent in the X-Admin-Key header (fetch_data.py does this), never in the URL.
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "")
+
+
+@app.route("/save_session_log", methods=["POST"])
+@_session_locked
+def save_session_log():
+    """Timestamped log of one session, appended to its session file:
+    "conversation" = every chat line (role, text, t = ms since 1970, at = ISO time, stop, phase), also the
+    lines after each A/B choice and at the last stop; "events" = screen changes, clicks, app markers, errors.
+    The browser sends only new entries with the index they start at, so a repeated request changes nothing."""
+    data = request.get_json(silent=True) or {}
+    if str(data.get("mode", "research")).lower() != "research":
+        return {"ok": False, "error": "The session log is only saved in research mode."}, 403
+    msgs, evs = data.get("messages") or [], data.get("events") or []
+    if not data.get("episode_id") or not isinstance(msgs, list) or not isinstance(evs, list):
+        return {"ok": False, "error": "Need episode_id, messages and events."}, 400
+
+    def num(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def flat(d, n=12):
+        out = {}
+        for k, v in list(d.items())[:n]:
+            if isinstance(v, str):
+                out[str(k)[:24]] = v[:300]
+            elif v is None or isinstance(v, (int, float, bool)):
+                out[str(k)[:24]] = v
+        return out
+
+    new_m = [{"role": "robot" if m.get("role") == "robot" else "user", "text": str(m.get("text") or "")[:8000],
+              "t": num(m.get("t")), "at": str(m.get("at") or "")[:30],
+              "stop": None if m.get("stop") is None else str(m.get("stop"))[:60], "phase": str(m.get("phase") or "")[:20]}
+             for m in msgs[:2000] if isinstance(m, dict)]
+    new_e = [flat(e) for e in evs[:5000] if isinstance(e, dict)]
+    try:
+        mf, ef = int(data.get("msg_from", 0)), int(data.get("ev_from", 0))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "msg_from and ev_from must be numbers."}, 400
+    try:
+        ep_id = data["episode_id"]
+        sess_dir = DATA_DIR / "sessions"
+        sess_dir.mkdir(exist_ok=True)
+        path = sess_dir / f"web_episodes_{_safe_ep(ep_id)}.json"
+        ep = None
+        if path.exists():
+            try:
+                ep = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            ep = {"episode_id": ep_id,
+                  "user_name": data.get("user_name") or f"web_user_{str(ep_id)[:8]}",
+                  "user_profile": "Collected from web UI session", "stops": []}
+        conv, ev = ep.setdefault("conversation", []), ep.setdefault("events", [])
+        if mf < 0 or ef < 0 or mf > len(conv) or ef > len(ev):
+            return {"ok": False, "have_m": len(conv), "have_e": len(ev)}
+        conv[mf:] = new_m
+        ev[ef:] = new_e
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        meta = ep.setdefault("log", {"started_at": now})
+        if isinstance(data.get("client"), dict):
+            meta["client"] = flat(data["client"])
+        meta["updated_at"] = now
+        _write_ep(path, ep)
+    except Exception as e:
+        return {"ok": False, "error": f"persist failed: {e}"}, 500
+    return {"ok": True, "messages": len(conv), "events": len(ev)}
+
+
+@app.route("/admin/export", methods=["POST"])
+def admin_export():
+    if not ADMIN_KEY:
+        abort(404)
+    if not hmac.compare_digest(request.headers.get("X-Admin-Key", "").encode("utf-8"), ADMIN_KEY.encode("utf-8")):
+        abort(403)
+    want = [w for w in str(request.form.get("what") or "sessions,survey_audio,consents,participants,raw").split(",")
+            if w in ("sessions", "survey_audio", "consents", "participants", "raw")]
+    tmp = tempfile.NamedTemporaryFile(prefix="export_", suffix=".zip", delete=False)
+    tmp.close()
+    with _SESSION_LOCK, zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as z:
+        for sub in want:
+            base = DATA_DIR / sub
+            if base.is_dir():
+                for p in sorted(base.rglob("*")):
+                    if p.is_file() and not p.name.endswith(".part"):
+                        z.write(p, p.relative_to(DATA_DIR).as_posix())
+    name = "tour_data_" + time.strftime("%Y%m%d_%H%M%S", time.gmtime()) + ".zip"
+    resp = send_file(tmp.name, mimetype="application/zip", as_attachment=True, download_name=name)
+    resp.call_on_close(lambda: os.path.exists(tmp.name) and os.remove(tmp.name))
+    return resp
+
+
+@app.route("/survey_audio_status")
+def survey_audio_status():
+    """Transcription state of one session's recordings (admin / testing)."""
+    ep_id = request.args.get("episode_id", "")
+    path = DATA_DIR / "sessions" / f"web_episodes_{_safe_ep(ep_id)}.json"
+    try:
+        ep = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"ok": False, "error": "no such session"}, 404
+    return {"ok": True, "audio": ep.get("post_survey_audio") or {}}
+
 
 
 # ---------------------------------------------------------------------------
@@ -682,4 +1479,6 @@ def retrain():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     debug = os.environ.get("FLASK_DEBUG", "0") == "1"
+    if not debug or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        _stt_start()   # transcribe recordings left "pending" by an earlier run
     app.run(host="0.0.0.0", port=port, debug=debug)

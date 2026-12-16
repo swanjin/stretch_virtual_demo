@@ -1,0 +1,20 @@
+__HOST__ {
+	encode gzip
+
+	# Tour videos straight from disk: /video/<id> -> data/video_tour/<id>.mp4 (range requests, no Python thread per stream).
+	handle_path /video/* {
+		root * /srv/mimi/app/data/video_tour
+		try_files {path}.mp4
+		header Cache-Control "public, max-age=3600"
+		file_server
+	}
+
+	# Model retraining is not for the public internet.
+	handle /retrain {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8000
+	}
+}

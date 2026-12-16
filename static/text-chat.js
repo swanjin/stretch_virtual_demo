@@ -52,16 +52,32 @@ class TextChat {
     // search-capable model); greeting/walking/transition replies stay on the cheap model.
     const allow_search = !!(this.cb.getPhase && this.cb.getPhase() === "qa");
     this.cb.onPending && this.cb.onPending(true);   // "…" typing indicator (text mode)
+    this.cb.onTiming && this.cb.onTiming("robot_reply_request");
     try {
       const d = await fetch("/chat", {
         method: "POST", headers: { "Content-Type": "application/json" }, signal,
-        body: JSON.stringify({ messages, instruction, allow_search }),
+        body: JSON.stringify({ messages, instruction, allow_search, search_hint: allow_search ? (this.cb.searchHint || "") : "",
+                               directive: allow_search ? "" : (this._reminder || "") }),
       }).then((r) => r.json());
       if (signal.aborted) return;
-      this._aborter = null;
+      this.cb.onTiming && this.cb.onTiming("robot_reply_received", { ok: !!(d && d.ok), search: !!(d && d.search) });
       if (this.debug) console.log("[text] reply", d);
       if (d && d.ok && d.assistant && this.cb.onAssistantText) this.cb.onAssistantText(d.assistant);
       else if (d && !d.ok && this.cb.onError) this.cb.onError(new Error(d.error || "chat failed"));
+      // The model asked for a web search (Q&A only), as the voice model does: its filler line is on the screen
+      // now ("Let me check that real quick!"); fetch the looked-up answer and show it as the next line.
+      if (d && d.ok && d.search) {
+        this.cb.onTiming && this.cb.onTiming("search_request");
+        const a = await fetch("/chat_search", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal,
+          body: JSON.stringify({ messages, instruction, query: d.search.query || "" }),
+        }).then((r) => r.json());
+        if (signal.aborted) return;
+        this.cb.onTiming && this.cb.onTiming("search_answer", { ok: !!(a && a.ok) });
+        if (a && a.ok && a.assistant && this.cb.onAssistantText) this.cb.onAssistantText(a.assistant);
+        else if (a && !a.ok && this.cb.onError) this.cb.onError(new Error(a.error || "search failed"));
+      }
+      this._aborter = null;
     } catch (e) {
       if (e && e.name !== "AbortError" && this.cb.onError) this.cb.onError(e);
     } finally {
@@ -72,7 +88,7 @@ class TextChat {
   // ---- same interface as the voice driver (text-mode equivalents / no-ops) ----
   cancelResponse() { if (this._aborter) { try { this._aborter.abort(); } catch (_) {} this._aborter = null; } this.cb.onPending && this.cb.onPending(false); }
   interrupt() { this.cancelResponse(); }
-  setInstructions(text) { this._instructions = text || ""; }   // used as the system prompt for the next /chat
+  setInstructions(text, reminder) { this._instructions = text || ""; this._reminder = reminder || ""; }   // used as the system prompt for the next /chat
   setMuted() {}                                          // no audio in text mode
   setAutoRespond(on) { this._auto = !!on; }
   setMicEnabled(on) { if (this.cb.inputEl) this.cb.inputEl.disabled = !on; }  // disable typing during A/B

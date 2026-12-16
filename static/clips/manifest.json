@@ -1,0 +1,142 @@
+{
+ "shuffleboard_a": {
+  "text": "This is the shuffleboard table. Players slide weighted pucks down the board, and the score depends on where each puck stops. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 9.6,
+  "exact": true
+ },
+ "shuffleboard_b": {
+  "text": "Have you ever played shuffleboard? You grab one of these weighted pucks, slide it down the board, and wherever it stops, that's your score. Around here it's the unofficial stress relief: people play a quick round to take a break. It sounds easy and really isn't, so honestly, almost nobody finishes a full game. Anything you want to ask, or shall we head on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 19.6,
+  "exact": true
+ },
+ "chill_a": {
+  "text": "This is the Chill Space. It is a student lounge with sofas and seating for breaks.",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 5.0,
+  "exact": true
+ },
+ "chill_b": {
+  "text": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name. Anything you're curious about here, or shall we start the main tour?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 23.4,
+  "exact": true
+ },
+ "staircase_a": {
+  "text": "This is the spiral staircase. It is the world's tallest: 17 stories, from floor 5 to floor 21. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 11.8,
+  "exact": true
+ },
+ "staircase_b": {
+  "text": "Go ahead, look up, and then look down. This is CODA's world record: you're standing on the tallest spiral staircase in the world, seventeen stories winding from the 5th floor all the way to the 21st. And here's the part I love: it was built so people from different teams would bump into each other on the stairs, so a quick climb often turns into a chat and a new idea. And don't worry, I won't make you climb all seventeen. Anything else you'd like to know, or should we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 27.4,
+  "exact": true
+ },
+ "kitchen_a": {
+  "text": "This is the shared kitchen for this floor. It has a fridge, microwaves, a sink, and a coffee machine. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 10.1,
+  "exact": true
+ },
+ "kitchen_b": {
+  "text": "Remember what we said about grabbing a quick bite? This is how people on this floor do it: our shared kitchen, with a fridge, microwaves, a sink, and a coffee machine. Open that fridge and it's packed with late-night snacks from grad students pulling all-nighters. The coffee machine works even harder than they do. Any questions about this spot, or shall we keep walking?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 20.9,
+  "exact": true
+ },
+ "bo_a": {
+  "text": "This is Professor Bo Zhu's lab. It works on computer graphics and physics simulation and has six Ph.D. students. It simulates how water and smoke move. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 13.1,
+  "exact": true
+ },
+ "bo_b": {
+  "text": "You know how real the water and smoke look in animated movies these days? This is one of the places that makes it happen: Professor Bo Zhu's lab, where six Ph.D. students work on computer graphics and physics simulation, which basically means teaching a computer how water and smoke really move. They've made a soap bubble pop and a water drop slide down a spider web, all on a computer, and it looks so real you'd think someone filmed it. Not a single drop of real water! Anything you'd like to ask, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 30.0,
+  "exact": true
+ },
+ "sehoon_a": {
+  "text": "This is Professor Sehoon Ha's lab. It works on robotics and reinforcement learning and has over 10 graduate students. Robots here are trained in simulation first. It builds humanoid robots with industry partners. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 17.1,
+  "exact": true
+ },
+ "sehoon_b": {
+  "text": "Okay, I've been waiting for this one! It's Professor Sehoon Ha's lab, where more than ten grad students work on robotics and reinforcement learning, which basically means robots learn by trying, in simulation first. Right now the team is building humanoid robots together with Samsung, Amazon, and hospitals in Korea. I was born in this lab, so forgive me if I sound a little too proud of it. Anything you'd like to ask, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 26.9,
+  "exact": true
+ },
+ "mocap_a": {
+  "text": "This is the motion capture lab. Policies trained in simulation are deployed here on real humanoid robots, the G1 and Sprout. It is set up as a mock home. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 13.1,
+  "exact": true
+ },
+ "mocap_b": {
+  "text": "Speaking of real robots, here's where you can see them up close! This is our motion capture lab, set up like a home, with a bed, a sink, a stove, shelves, and a sofa, where what a robot learned in simulation gets tried on real humanoids like the G1 and Sprout. With this many humanoids in one room, it's the most popular photo spot for visitors. The robots fall and break a lot, though, so the team hooks them up to safety gear first. Honestly, they're great at taking photos and not so great at standing up. Any questions about this place, or should we keep going?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 32.7,
+  "exact": true
+ },
+ "gtri_a": {
+  "text": "This is a GTRI office. GTRI is the Georgia Tech Research Institute, Georgia Tech's applied research arm. Only part of its administrative staff works here, providing research support to Georgia Tech labs. Across the whole institute it has over 2,900 employees. Any other questions about this spot, or shall we move on?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 20.9,
+  "exact": true
+ },
+ "gtri_b": {
+  "text": "Since we were just talking about research, meet the people who quietly keep it all going. This is an office of GTRI, the Georgia Tech Research Institute. It's the applied research side of Georgia Tech, and the staff sitting here handle the support work for labs like the ones we just visited. They're only a small part of it: across the whole institute there are more than 2,900 people. Fun fact: GTRI once built a robot that takes the bones out of chicken. So they do all the work, and robots like me take the credit. Anything else you want to know, or shall we head to our last stop?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 31.5,
+  "exact": true
+ },
+ "midtown_a": {
+  "text": "This is the Midtown view. CODA has floor-to-ceiling windows that look over Midtown Atlanta. Georgia Tech's main campus is visible, and big tech company campuses are nearby. Do you have any other questions about this spot? If not, please press the End Tour button.",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 15.3,
+  "exact": true
+ },
+ "midtown_b": {
+  "text": "Come a little closer to the window, because this is my favorite part. These floor-to-ceiling windows are what CODA likes to show off: that's Midtown Atlanta right out there, and over that way is Georgia Tech's main campus. You can't see them from this floor, but Google and Microsoft both have big campuses around here too. At sunset and at night the whole skyline lights up, and people on this floor stop working just to look. The only problem is that nobody listens to the tour guide once they see this view. Is there anything else you'd like to ask? If not, just press the End Tour button to wrap up.",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 35.8,
+  "exact": true
+ },
+ "chill_a2": {
+  "text": "This is the Chill Space. It is a student lounge with sofas and seating for breaks. Any other questions about this spot, or shall we start the main tour?",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 9.9,
+  "exact": true
+ },
+ "chill_b2": {
+  "text": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name.",
+  "voice": "marin",
+  "model": "gpt-realtime-2.1-mini",
+  "seconds": 16.6,
+  "exact": true
+ }
+}

@@ -19,10 +19,34 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v36-consent-res";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v98-no-auto-advance";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
+  // Order of the two personas on the screen, counterbalanced between participants (set by the server, app.py
+  // _ab_swap). In the code and in the data "A" is always Functional and "B" always Social. With AB_SWAP the
+  // participant SEES them the other way round: left "A" = Social, right "B" = Functional, in the practice and in
+  // the main tour alike. shownAs() gives the letter on the screen; it is its own inverse, so it also turns a
+  // letter on the screen back into the label.
+  const AB_SWAP = !DEPLOY && !!(window.APP && window.APP.abSwap);
+  const shownAs = (k) => (AB_SWAP ? (k === "A" ? "B" : k === "B" ? "A" : k) : k);
+  const FIRST = shownAs("A"), SECOND = shownAs("B");   // the labels shown as "A" (left, heard first in practice) and "B"
+  if (AB_SWAP) (function () {
+    const sw = (x, y, how) => { if (x && y) { const t = x[how]; x[how] = y[how]; y[how] = t; } };
+    const tb = document.querySelector("#options table.ab");
+    if (tb) {
+      sw(tb.querySelector("thead .a .ab-name"), tb.querySelector("thead .b .ab-name"), "textContent");
+      tb.querySelectorAll("tbody tr").forEach((r) => sw(r.querySelector("td.a"), r.querySelector("td.b"), "innerHTML"));
+      const l = tb.querySelector("tfoot .a button"), r = tb.querySelector("tfoot .b button");
+      if (l && r) { l.dataset.choice = "B"; r.dataset.choice = "A"; }   // the left button now picks Social
+    }
+    const ps = document.querySelectorAll(".ps-personas .ps-p");
+    if (ps.length === 2) { sw(ps[0].querySelector(".ps-ph b"), ps[1].querySelector(".ps-ph b"), "textContent"); sw(ps[0].querySelector("ul"), ps[1].querySelector("ul"), "innerHTML"); }
+  })();
   const DEBUG = new URLSearchParams(location.search).has("debug");
+  // Two ways to open the page. Participant mode (default): none of the admin controls. Admin mode (?admin=1):
+  // the Jump / Back / Skip buttons and the "Copy debug log" button. The mode is saved with the session log
+  // (log.client.query holds "admin=1"), so an admin session can be told apart from a participant's.
+  const ADMIN = new URLSearchParams(location.search).get("admin") === "1";
   // Input modality: only the DRIVER changes; the entire flow below is identical, so
   // a clean text-mode run double-checks the voice flow. (?input=text = cheap testing.)
   const INPUT_MODE = new URLSearchParams(location.search).get("input") === "text" ? "text" : "voice";
@@ -35,6 +59,15 @@
   const SLOW_STOPS = new Set();
   const rateFor = (name) => (SLOW_STOPS.has(name) ? 1.0 : VIDEO_RATE);
   const SESSION_ID = (crypto && crypto.randomUUID) ? crypto.randomUUID() : "s-" + Date.now();
+  // Every request to this server carries the session id (research sessions), so the server can file what each
+  // OpenAI call used under this session (app.py _note_usage -> the dashboard's Tokens tab).
+  if (!DEPLOY && window.APP && window.APP.rater) {
+    const plain = window.fetch.bind(window);
+    window.fetch = (u, o) => {
+      if (typeof u === "string" && u.startsWith("/")) { o = Object.assign({}, o); o.headers = Object.assign({}, o.headers, { "X-Episode": SESSION_ID }); }
+      return plain(u, o);
+    };
+  }
 
   const S = {
     seq: [], stops: {},
@@ -50,6 +83,7 @@
     arrivalStop: null,               // the stop we arrived at (A/B is generated for it)
     latestLabel: "B",      // last chosen/predicted persona (drives walking style)
     ratings: {},           // stop name -> { interest, fatigue } (1-7), asked before each persona box
+    choices: {},           // stop name -> "A" | "B": the persona chosen at each main-tour stop (shown in the post-survey)
     personaChosen: false,  // true once the FIRST A/B choice is made (neutral style before that)
     phase: "pretour",      // "pretour" | "walking" | "arrival" | "qa" — gates web search (qa only)
     tourOver: false,       // End Tour clicked at the final stop
@@ -61,6 +95,16 @@
     b.className = `bubble ${role}`;
     const r = document.createElement("div"); r.className = "role"; r.textContent = role;
     const t = document.createElement("div"); t.className = "text"; t.textContent = text;
+    // Robot lines: a stop's full name, where it appears word for word, gets the place look (chat log = text mode).
+    if (role === "assistant" && S.seq && S.seq.length) {
+      const names = S.seq.map((n) => (S.stops[n] || {}).name).filter(Boolean).sort((a, b) => b.length - a.length);
+      const re = new RegExp("(" + names.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "g");
+      const parts = String(text).split(re);
+      if (parts.length > 1) {
+        t.textContent = "";
+        parts.forEach((p, i) => { if (!p) return; if (i % 2) { const s = document.createElement("span"); s.className = "place"; s.textContent = p; t.appendChild(s); } else t.appendChild(document.createTextNode(p)); });
+      }
+    }
     b.appendChild(r); b.appendChild(t); els.chat.appendChild(b);
     els.chat.scrollTop = els.chat.scrollHeight;
     return b;
@@ -71,7 +115,10 @@
   const realNo = (n) => S.seq.slice(0, S.seq.indexOf(n) + 1).filter((x) => !isPractice(x)).length;
   const stopNo = (n) => (isPractice(n) ? "practice" : `${realNo(n)}/${realTotal()}`);
   // Status line text: the place only. Practice: "Chill Space". Main tour: "Shuffleboard Table (1/8)".
-  const stopLabel = (n) => (isPractice(n) ? S.stops[n].name : `${S.stops[n].name} (${realNo(n)}/${realTotal()})`);
+  // (HTML, for setProgress.) Place names look the same everywhere the app itself writes one: placeTag().
+  const escHTML = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const placeTag = (n) => `<span class="place">${escHTML((S.stops[n] || {}).name || n)}</span>`;
+  const stopLabel = (n) => (isPractice(n) ? placeTag(n) : `${placeTag(n)} <span class="stop-no">(${realNo(n)}/${realTotal()})</span>`);
   const vidOf = (n) => (S.stops[n] && S.stops[n].video) || n;
   // Every status line starts with the stage chip, so the current stage is always on screen.
   const stageChip = () => {
@@ -80,9 +127,79 @@
     return '<span class="stage-chip tour">Main tour</span>';
   };
   const setProgress = (txt) => { if (els.progress) els.progress.innerHTML = `${stageChip()}${txt}`; };
-  const push = (role, text) => { S.messages.push({ role, text }); bubble(role, text); };
+  // t / at = when the line was added (voice mode: when its transcript was complete); stop / phase = where the tour was.
+  // A line the APP shows in the chat log (time warning, session ended, end of tour). It is not something the
+  // robot said, so it is kept out of the conversation (S.messages -> "conversation" in the session file, and
+  // the model's history) and saved as an event of its own.
+  const notice = (text) => { bubble("assistant", text); logEv("notice", { text: String(text).slice(0, 300) }); };
+  const push = (role, text) => {
+    const t = Date.now();
+    S.messages.push({ role, text, t, at: new Date(t).toISOString(), stop: S.currentStop || null, phase: S.tourOver ? "ended" : S.phase });
+    bubble(role, text);
+  };
   // debug marker — interleaves app actions with realtime events in window.__rtlog
-  const dbg = (m) => { (window.__rtlog = window.__rtlog || []).push("[app] " + m); if (DEBUG) console.log("[app]", m); };
+  const dbg = (m) => { (window.__rtlog = window.__rtlog || []).push("[app] " + m); logEv("app", { msg: String(m).slice(0, 300) }); if (DEBUG) console.log("[app]", m); };
+
+  // ---------------------------------------------------------------- session log
+  // Every chat line (push) and every screen change, click and app marker (dbg) gets a timestamp and is
+  // saved in the session file under "conversation" and "events". Sent every 5 s and when the page is
+  // hidden or closed. Only new entries are sent each time; the server appends them by index.
+  const LOG = { ev: [], sentM: 0, sentE: 0, busy: false, screen: null, on: !DEPLOY && !!(window.APP && window.APP.rater) };
+  function logEv(type, d) {
+    if (!LOG.on) return;
+    const t = Date.now();
+    LOG.ev.push(Object.assign({ t, at: new Date(t).toISOString(), type }, d || {}));
+  }
+  function screenKey() {
+    let top = null, z = -1;
+    document.querySelectorAll(".gate.show").forEach((g) => { const n = parseInt(getComputedStyle(g).zIndex, 10) || 0; if (n >= z) { z = n; top = g; } });
+    const vis = (el) => !!el && el.getClientRects().length > 0;
+    if (top) {
+      const card = [...top.querySelectorAll(".gate-card[id]")].find(vis);
+      const step = top.id === "surveyGate" && $("psStep") ? ":" + $("psStep").textContent.trim() : "";
+      return top.id + (card ? ":" + card.id : "") + step;
+    }
+    if (S.tourOver) return "tour:ended";
+    const box = els.options && els.options.style.display === "block";
+    return "tour:" + S.phase + (S.currentStop ? ":" + S.currentStop : "") + (S.videoPlaying ? ":video" : "")
+      + (box ? (vis($("stopSurvey")) ? ":ratings" : ":persona-box") : "") + (vis(els.exitArea) ? ":end-button" : "");
+  }
+  function flushLog(last) {
+    if (!LOG.on || (LOG.busy && !last)) return;
+    const fromM = LOG.sentM, fromE = LOG.sentE;
+    const m = S.messages.slice(fromM), e = LOG.ev.slice(fromE);
+    if (!m.length && !e.length) return;
+    const body = { mode: MODE, episode_id: SESSION_ID, user_name: window.APP.rater, msg_from: fromM, ev_from: fromE, events: e,
+      messages: m.map((x) => ({ role: x.role === "assistant" ? "robot" : "user", text: x.text, t: x.t, at: x.at, stop: x.stop, phase: x.phase })) };
+    if (!fromM && !fromE) body.client = { build: BUILD, input: INPUT_MODE, ab_order: AB_SWAP ? "swapped" : "standard", ua: navigator.userAgent, width: innerWidth, height: innerHeight,
+      tz: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || "", query: (() => { const q = new URLSearchParams(location.search); q.delete("rater"); return q.toString(); })() };   // without the name
+    LOG.busy = true;
+    fetch("/save_session_log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: !!last })
+      .then((r) => r.json()).then((d) => {
+        if (d && d.ok) { LOG.sentM = Math.max(LOG.sentM, fromM + m.length); LOG.sentE = Math.max(LOG.sentE, fromE + e.length); }
+        else if (d && d.have_m != null) { LOG.sentM = d.have_m; LOG.sentE = d.have_e; }   // the server has fewer entries than we thought: resend from there
+      }).catch(() => {}).finally(() => { LOG.busy = false; });
+  }
+  if (LOG.on) {
+    let n = 0;
+    const tick = () => { const k = screenKey(); if (k !== LOG.screen) { LOG.screen = k; logEv("screen", { screen: k }); } };
+    setInterval(() => { tick(); if (++n % 5 === 0) flushLog(); }, 1000);
+    document.addEventListener("click", (e) => {
+      const el = e.target && e.target.closest && e.target.closest("button, a, summary, input[type=radio], input[type=checkbox], [role=button], [role=radio]");
+      if (!el) return;
+      tick();   // the screen this click was made on
+      const q = el.closest("[data-key]"), d = { el: el.id || String(el.className || "").split(" ")[0] || el.tagName.toLowerCase(),
+        text: (el.textContent || el.value || "").trim().replace(/\s+/g, " ").slice(0, 40), screen: LOG.screen };
+      if (q) d.key = q.dataset.key;
+      if (el.dataset.choice) d.choice = el.dataset.choice;
+      if (!e.isTrusted) d.auto = true;   // clicked by code (admin Skip / Jump), not by the participant
+      logEv("click", d);
+    }, true);
+    document.addEventListener("visibilitychange", () => { logEv("page", { state: document.hidden ? "hidden" : "visible" }); if (document.hidden) flushLog(true); });
+    window.addEventListener("pagehide", () => { logEv("page", { state: "closed" }); flushLog(true); });
+    window.addEventListener("error", (e) => logEv("error", { msg: String(e.message || e).slice(0, 300) }));
+    window.addEventListener("unhandledrejection", (e) => logEv("error", { msg: String((e.reason && e.reason.message) || e.reason).slice(0, 300) }));
+  }
   // In text mode, drop the cursor back into the input after each robot turn so the
   // visitor can just keep typing (no mouse click needed). No-op in voice mode / when disabled.
   const focusInput = () => {
@@ -101,7 +218,7 @@
   // ---------------------------------------------------------------- session limits (study)
   // Hard caps for the user study. The TIME cap applies to BOTH modes; the TOKEN cap is TEXT-only
   // (voice runs browser<->OpenAI directly, so the server can't meter its token use — we bound it by time).
-  const SESSION_MS = 30 * 60 * 1000;   // total session time cap (30 min)
+  const SESSION_MS = 40 * 60 * 1000;   // total session time cap (40 min)
   const WARN_MS = 10 * 60 * 1000;      // warn when this much time remains (10 min)
   const TOKEN_LIMIT = 500000;          // text-only, deliberately generous (a safety cap, not a tight budget)
   let _sessionStart = null, _limitTimer = null, _warned = false, _ended = false, _tokens = 0;
@@ -123,7 +240,7 @@
     const p = document.createElement("div");
     p.id = "limitPanel";
     p.innerHTML =
-      '<div class="lp-row"><div class="lp-lab"><span>⏳ Time left</span><span id="lpTimeVal">30:00</span></div>' +
+      '<div class="lp-row"><div class="lp-lab"><span>⏳ Time left</span><span id="lpTimeVal">40:00</span></div>' +
       '<div class="lp-bar"><div class="lp-fill" id="lpTimeFill"></div></div></div>' +
       '<div class="lp-row" id="lpTokRow"><div class="lp-lab"><span>🔤 Tokens</span><span id="lpTokVal">0</span></div>' +
       '<div class="lp-bar"><div class="lp-fill" id="lpTokFill" style="background:#5b9cff"></div></div></div>';
@@ -143,9 +260,10 @@
     _fill("lpTimeFill", left / SESSION_MS, left <= 60000 ? "#E5564A" : left <= WARN_MS ? "#D97757" : "#D4A27F");
     if (left <= WARN_MS && !_warned) {
       _warned = true;
-      push("assistant", "⏰ " + Math.round(WARN_MS / 60000) + " minutes left — the session will end soon. Please wrap up.");
+      notice("⏰ " + Math.round(WARN_MS / 60000) + " minutes left — the session will end soon. Please wrap up.");
     }
-    if (left <= 0) forceEnd("⏱️ Your session time (" + Math.round(SESSION_MS / 60000) + " min) has ended. Thank you for participating! 👋");
+    if (left <= 0) forceEnd("⏱️ Your session time (" + Math.round(SESSION_MS / 60000) + " min) has ended. Thank you for participating! 👋",
+      "The " + Math.round(SESSION_MS / 60000) + "-minute session time has ended, so the tour stopped here.");
   }
   function startSessionTimer() {
     if (_sessionStart != null) return;
@@ -159,20 +277,24 @@
     const v = document.getElementById("lpTokVal");
     if (v) v.textContent = _tokens.toLocaleString() + " / " + TOKEN_LIMIT.toLocaleString();
     _fill("lpTokFill", _tokens / TOKEN_LIMIT, _tokens >= TOKEN_LIMIT * 0.9 ? "#ffb020" : "#5b9cff");
-    if (_tokens >= TOKEN_LIMIT) forceEnd("🔤 You've reached the token limit, so the session has ended. Thank you for participating! 👋");
+    if (_tokens >= TOKEN_LIMIT) forceEnd("🔤 You've reached the token limit, so the session has ended. Thank you for participating! 👋",
+      "The session reached its usage limit, so the tour stopped here.");
   }
-  function forceEnd(message) {
+  // A session cut short by a limit still ends with the post-survey; `notice` says on its first screen why the tour stopped.
+  function forceEnd(message, notice) {
     if (_ended) return;
     _ended = true; S.tourOver = true;
     if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }
     try { stopVoice(); hideDock(); } catch (_) {}
-    push("assistant", message);
+    notice(message);
     if (els.mic) els.mic.style.display = "none";
     if (els.textInput) els.textInput.disabled = true;
     if (els.sendBtn) els.sendBtn.disabled = true;
     if (els.options) els.options.style.display = "none";
     if (els.exitArea) els.exitArea.style.display = "none";
-    if (els.skip) els.skip.disabled = true;
+    S.currentStop = null; S.videoPlaying = false;
+    try { els.video.pause(); } catch (_) {}
+    postSurvey(showThanks, notice);
   }
 
   // ---------------------------------------------------------------- prompts
@@ -180,10 +302,13 @@
     const visited = S.stopIndex > 0 ? S.seq.slice(0, S.stopIndex).map((n) => S.stops[n].name).join(", ") : "none yet";
     return [
       "You are Mimi, a warm, upbeat tour-guide robot on the 6th floor of the Georgia Tech CODA building.",
+      // what the robot may say about itself (data/tour_content.json "robot_facts"); same facts for both personas
+      ...((S.robotFacts || []).length ? ["ABOUT YOURSELF - when the visitor asks about you, answer ONLY the thing they asked, in ONE short sentence, using only the one fact below that answers it, and do not add any other fact from the list. Asked your name: say \"I'm Mimi.\" Asked anything else (age, who made you, what you can do...): do not repeat your name or that you are a tour-guide robot. Use your current speaking style; still react briefly to the other things they said, then carry on as usual. Facts: " + S.robotFacts.join(" ")] : []),
       "You physically walk visitors through the floor one stop at a time. The visitor speaks and types in English; ALWAYS reply in English, in a casual spoken style.",
       "CRITICAL: Reply with EXACTLY ONE short message per turn — a single, flowing utterance of 1-2 sentences. NEVER split your reply into multiple messages or parts, and NEVER restart mid-reply with a second opener or reaction (do not say things like 'Oh nice ... Oh nice ...' or repeat 'as we walk'). Do NOT narrate the tour or your own behavior (no 'I'll keep us moving', 'let's chat as we walk', 'so it feels natural') — go straight to a brief, natural reply (a short reaction, plus at most one question only if it fits).",
       "Do NOT use a preamble: never say a line about what you are about to do, think about, or look up before your reply (no 'let me think', 'let me put on my tour guide voice', 'I'm thinking about what you might want to notice'). Your reply IS the answer, from its first word. The only exception is the short filler right before a web search.",
-      "You guide the conversation, but you do NOT need to ask a question every turn — a brief, genuine reaction or comment is often enough, and constant questioning gets tiring. Ask at most ONE question per turn, and on many turns ask none. NEVER re-ask or rephrase something the visitor already told you, and avoid repetitive question shapes (don't keep asking 'do you have a favorite ___?' / 'do you enjoy ___?'). Begin with at most ONE brief reaction (e.g. 'Oh nice') — never two reaction openers in one turn.",
+      "You guide the conversation. Ask at most ONE question per turn. NEVER re-ask or rephrase something the visitor already told you, and avoid repetitive question shapes (don't keep asking 'do you have a favorite ___?' / 'do you enjoy ___?'). Begin with at most ONE brief reaction (e.g. 'Oh nice') — never two reaction openers in one turn.",
+      KNOWN_FACTS,
       "WHILE WALKING between stops (this can last SEVERAL turns): you say the NAME of where you're heading ONCE, at the start of the walk, then make light small talk ABOUT THE VISITOR without naming it again. You have NOT arrived and do NOT know what the stop is like — a separate guide introduces each place only AFTER you get there. So no matter how many turns the walk takes, or how much the chat is about that stop's topic, while walking you NEVER describe or characterize a stop (no facilities, facts, history, anecdotes, or phrases like 'a hub for research'), NEVER say or imply you've arrived/reached anywhere ('we've arrived', 'we're here', 'we're now at', 'welcome to', 'this is <place>'), and NEVER ask 'any questions about this spot' or offer to move on. Do NOT let the chat 'wrap up' by arriving — just keep chatting about the visitor until the guide announces the place. If the visitor asks what the stop is or what's inside, DEFLECT briefly ('You'll see in a moment when we get there!') — never describe it or claim you've arrived.",
       "NEVER describe a stop or say you've arrived on your own initiative — each place's introduction is delivered separately when you actually reach it. NEVER mention 'video' or screens; you are physically present.",
       `Places already visited: ${visited}. Don't repeat questions you've already asked; vary your topics.`,
@@ -225,21 +350,100 @@
   // premature "we've arrived" + lab descriptions. Keep this SHORT so the (realtime) model follows it.
   const walkingCtx = () => {
     const tone = personaStyle(S.latestLabel);
+    // The small talk of one walk stays on that stop's theme (data/tour_content.json "theme"), so the walk to a
+    // place is about the same subject for every visitor. Without it each follow-up went deeper into a detail of
+    // the last answer and the talk drifted (a movie -> relaxing -> beer). The theme is about the VISITOR, never
+    // about the place, and it does not contain the destination's name.
+    const theme = (S.stops[S.currentStop] || {}).theme || null;   // { topic, sides: [...] }
+    // WHICH side the next reply asks about is decided here, not by the model: told to "pick a side you have not
+    // used", it asked the same thing again after any side remark (7 of 64 lines). Side 0 is the opening question
+    // of the walk (the stop's probe); S.walkAskN moves one side forward with every visitor turn (steerWalk).
+    const sides = (theme && theme.sides) || [];
+    const n = Math.max(1, S.walkAskN || 1);
+    const nextQ = n < sides.length
+      ? "YOUR NEXT QUESTION asks about this side of it: " + sides[n] + ". If the visitor has already told you that on " +
+        "this walk, ask instead about " + (n + 1 < sides.length ? "this side: " + sides[n + 1] : "a detail they mentioned that belongs to the topic") + ". "
+      : "You have asked about every side of it, so your next question is a light one about a detail the visitor " +
+        "mentioned on this walk that belongs to the topic and that you have not asked about. ";
+    const topic = theme
+      ? "TOPIC OF THIS WALK: " + theme.topic + ". EVERY question you ask on this walk is about it. " + nextQ +
+        "NEVER ask again something you already asked on this walk, and never ask for something the visitor has already " +
+        "told you, in any wording. Ask the thing directly: never 'Can you give me one concrete example of ...'. " +
+        "If the visitor could not answer your last question ('I don't know', 'not really', 'nothing special'), accept " +
+        "that in a word or two ('Fair enough.') without explaining what their answer might mean, and make the next " +
+        "question easy and concrete (an either/or question works well). " +
+        "First react, in a few words, to what the visitor just said, so your reply clearly follows from it; then ask your " +
+        "question, linked to their answer when a link is natural. Do not say their own words back to them as a sentence. " +
+        "Do NOT follow a detail of their answer into a different " +
+        "subject (for example from a movie they named to how they relax, or from a lunch place to their weekend). If the " +
+        "visitor brings up a different subject on their own, or asks you for help or advice with something else, respond " +
+        "in ONE short sentence, without a list and without asking about it, and then ask your question. " +
+        "Your reply never refers to the conversation itself: the words 'topic', 'theme', 'subject', 'back to', 'switching', " +
+        "'staying on' and 'anyway' must NOT appear in it, and there is no connector phrase between your reaction and your " +
+        "question. Do not open the question with a lead-in that names what it is about ('Back to CODA,', 'When it comes to " +
+        "robots,', 'For quick meals,'): start the question itself. Do not comment on what kind of answer they gave (never 'that's a fair not-sure answer', 'good answer'); " +
+        "'Okay' or 'Fair enough' is enough. If they ask about you, give ONLY the few words that answer exactly what they " +
+        "asked, in a light tone (asked if you get tired: 'Nope, robots don't get tired.'; asked if you like your job: " +
+        "'Hard to say for a robot, but tours are my thing.'; asked if you ever get lost: 'Not so far.'; asked for your " +
+        "favorite place or food: 'I don't really have one.'; asked something about yourself you do not know: 'No idea, " +
+        "honestly.'), then ask your question; do not add when you started, that " +
+        "you are new, how you talk, what you were built for, what you are here to do, or what you 'can share' or 'can " +
+        "help with', and never say 'I don't have feelings', 'I don't experience ...', 'like a person' or 'but I can keep " +
+        "the tour going'. Three fixed answers exist for questions about the ROUTE and the PLACES only: asked whether " +
+        "you have arrived yet: 'Not yet.'; asked how far or how long it is: 'Not far now.'; asked anything about a place " +
+        "on the tour (what the place ahead is like, whether it is open, who works there, which place comes after it, " +
+        "whether it is the last one): 'You'll see in a moment when we get there.' Say the fixed answer and NOTHING more " +
+        "about it — not the place's name, not what you can or cannot confirm or describe, not the researcher — and then " +
+        "ask your question. Do NOT use a fixed answer for any other question: a question about you is answered as " +
+        "described above, and a question about something else (the weather, advice) gets one short sentence. " +
+        "Never begin a reply with the name of a place, never say what comes next on the tour, and never make up a place. " +
+        "The questions are about the VISITOR's own experience and opinions. "
+      : "";
     const cont =
       "You're strolling and chatting with the visitor between stops. Keep the conversation NATURAL and flowing: " +
-      "really react to what they JUST said and go a little deeper on THAT specific thing, instead of firing a fresh " +
-      "open-ended question every turn — and never repeat a comment or question you've already made. About half your " +
-      "turns should be just a warm remark with NO question. You haven't reached the next stop yet; each place is " +
+      "really react to what they JUST said" + (theme ? "" : " and go a little deeper on THAT specific thing") + " — and never repeat a comment or question you've already made. End EVERY turn " +
+      "with ONE short question that keeps the visitor talking. " + topic + "You haven't reached the next stop yet; each place is " +
       "introduced only once you actually get there, so for now do NOT describe any place and do NOT say you've arrived. " +
       "The destination has ALREADY been announced: do NOT say its name again, and do NOT mention walking, heading " +
       "there, or being on the way ('heading to', 'cruising toward', 'getting there', 'almost there') unless the " +
       "visitor asks where you are going — just chat with the visitor. " +
-      "If the visitor asks you to repeat or says they did not catch you, ask your LAST QUESTION again in shorter, " +
-      "simpler words — the question only, nothing about the destination. ";
+      "You cannot look anything up while walking: never say that you will check, look up or find out something " +
+      "('let me check', 'let me look that up'). " +
+      "If the visitor's WHOLE message is a request to repeat ('Sorry, what?', 'I did not catch that') and it contains " +
+      "no answer, ask your LAST QUESTION again in shorter, simpler words — the question only, nothing about the " +
+      "destination. If their message already answers your last question, they heard you: do NOT repeat it, even if " +
+      "the message also says 'what?' — go on to your next question. ";
     if (S.stopIndex === 0) {
       return cont + "This is the start of the tour: get to know them — are they a Georgia Tech student or do they work somewhere, what do they study or do, and is this their first time in the CODA building? " + tone;
     }
     return cont + tone;
+  };
+  // Text mode only: the chat model follows the visitor's last message more than the system prompt, so the walk's
+  // topic is repeated as the last message of every request (TextChat sends it as `directive`). Voice ignores it.
+  const walkReminder = () => {
+    const theme = (S.stops[S.currentStop] || {}).theme || null;
+    if (!theme) return "";
+    const sides = theme.sides || [], n = Math.max(1, S.walkAskN || 1);
+    const what = n < sides.length ? theme.topic + ", on this side of it: " + sides[n] + " (if they already told you that, " +
+      (n + 1 < sides.length ? "this side instead: " + sides[n + 1] : "a detail they mentioned that belongs to it") + ")"
+      : theme.topic + ", on a detail they mentioned that you have not asked about";
+    return "Your next line has TWO parts. PART 1 (required): one short sentence that responds to the visitor's " +
+      "last message — if that message asks YOU a question, PART 1 answers it in a few plain words; if it brings up " +
+      "something else, PART 1 acknowledges it. PART 2: ONE short question about " + what + ". Do not ask about any other " +
+      "subject they mentioned, do not say you are returning to anything, and do not ask again anything you asked or " +
+      "they already told you on this walk.";
+  };
+  // One side further for the next walking reply. Voice: called when a reply has ended (the instructions of the next
+  // one must be in place before the visitor speaks; the reply itself is started by the server). Text: called when
+  // the visitor's message arrives, before the request is built.
+  const steerWalk = (n) => {
+    if (!S.voice || !S.videoPlaying || S.phase !== "walking") return;
+    const theme = (S.stops[S.currentStop] || {}).theme || null;
+    if (theme) n = Math.min(n, (theme.sides || []).length);   // past the last side the instructions no longer change
+    if (!theme || n === S.walkAskN) return;
+    S.walkAskN = n;
+    logEv("walk_side", { stop: S.currentStop, n, side: (theme.sides || [])[n] || null });
+    S.voice.setInstructions(phaseInstructions(walkingCtx()), walkReminder());
   };
   // Greeting / pre-tour: the session context active while we wait for the visitor to accept the
   // tour. If they agree, the reply must ALREADY name the first stop + open intro small talk —
@@ -250,35 +454,56 @@
     const name = first.name || "the first stop";
     return "You just greeted the visitor and offered a tour. If they AGREE to start (e.g. 'yes', 'sure', " +
       "\"let's go\"), warmly set off toward the first stop and SAY ITS NAME — \"" + name + "\" " +
-      "(e.g. \"Awesome, let's head over to the " + name + "!\") — the name ONLY, do NOT describe it or claim " +
-      "you've arrived. Then START light intro small talk ABOUT THE VISITOR: ask just ONE short question such as " +
+      "(e.g. \"Awesome, let's head over to the " + name + "!\"). That first part is a FULL sentence " +
+      "saying that you are heading there: NEVER just the bare name on its own (\"" + name + "!\" or \"" + name + ".\" " +
+      "as the opening is wrong). Say the name only, do NOT describe the place or claim you've arrived. Then START light intro small talk ABOUT THE VISITOR: ask just ONE short question such as " +
       "whether they're a Georgia Tech student or working somewhere, what they study or do, or whether this is their first time in the CODA building. If instead they ask " +
       "you something, answer it briefly. English only, 1-2 short sentences.";
   };
 
+  // How a question uses what the robot knows about the visitor. The line that opens a walk used to be
+  // "PERSONALIZED ... tie it to their major, job, or interests": with one known fact (a PhD in human-robot
+  // interaction) that fact was attached to three of four opening questions and came back in later replies.
+  const PLAIN_Q = "Ask the question PLAINLY, as you would ask anyone. What you know about the visitor (their field of " +
+    "study, job, research topic, where they are from, a hobby) is background: it is NOT part of the question. Do not " +
+    "name it and do not attach it ('given that you work on ...', 'as a ... student', 'in your ... work', 'for someone " +
+    "in ...'). NEVER invent facts about them.";
+  const KNOWN_FACTS = "WHAT YOU KNOW ABOUT THE VISITOR (their field of study, job, research topic, where they are " +
+    "from, a hobby they named) is background. React to such a fact once, when they tell you. After that do NOT bring " +
+    "it up again on your own and do NOT attach it to your questions or comments ('given that you work on ...', 'as a " +
+    "... student', 'in your ... work'): a guide who names the visitor's field in every other line sounds like a " +
+    "parrot. Use it again only if the visitor brings it up again, or at most once later on the tour where it is the " +
+    "natural thing to say.";
+
   const qaCtx = (name, desc) => {
     const isLast = S.stopIndex >= S.seq.length;
+    // Practice stop: the next thing is the main tour (Stage 2 card), so the closing question offers that, as the
+    // recorded B line of the practice stop does ("..., or shall we start the main tour?").
+    const toMain = !isLast && needStage2(S.seq[S.stopIndex]);
     const stay =
       `You've ARRIVED at ${S.stops[name].name}${desc ? `, and you just introduced it: "${desc}"` : ""}. ` +
       "WHILE the visitor still has things to ask about this spot: on EVERY turn, (1) briefly react — and if they asked " +
       "a question about THIS place, give a real, helpful 1-2 sentence guide answer; then (2) end by asking whether they " +
-      "have any other questions about this spot" + (isLast ? "." : ", or would like to move on.") + " While they stay, " +
+      "have any other questions about this spot" + (isLast ? " and, in the same sentence, that otherwise they can press the End Tour button." : toMain ? ", or would like to start the main tour." : ", or would like to move on.") + " While they stay, " +
       "do NOT start new small-talk topics, do NOT ask personal follow-up questions, and do NOT re-describe the place. " +
       personaStyle(S.latestLabel) + "\n";
     if (isLast) {
       return stay +
         "This is the FINAL stop of the whole tour — there is NO next stop, so NEVER offer to move on or head anywhere " +
-        "else. When the visitor has no more questions, warmly thank them for joining the tour and wrap it up.";
+        "else. The tour ends ONLY when the visitor presses the End Tour button on the screen; you cannot end it yourself. " +
+        "When the visitor has no more questions, says they are done, or asks to finish, do NOT say goodbye and do NOT " +
+        "wrap up the tour: reply with ONE short sentence that tells them to press the End Tour button (e.g. \"Great, " +
+        "just press the End Tour button when you're ready.\") and nothing else.";
     }
     // The walk that follows heads to S.seq[S.stopIndex]: announce that destination by NAME in the
     // transition (name only, never described), then small talk — themed from the 3rd stop onward.
     const upcoming = S.stops[S.seq[S.stopIndex]] || {};
     // Practice stop: the Stage 2 card comes up next, so the move-on line only closes the practice.
     // The line that names the first main-tour stop is spoken after the card is passed (skipToNextStop).
-    if (needStage2(S.seq[S.stopIndex])) {
+    if (toMain) {
       return stay +
         "AS SOON AS they signal they're done here — e.g. 'no more questions', 'I'm good', 'nothing else', 'let's go', " +
-        "'nope' — do NOT ask again whether to move on. Reply with ONE short line saying that this was the end of the " +
+        "'nope', or 'yes' to starting the main tour — do NOT ask again whether to move on. Reply with ONE short line saying that this was the end of the " +
         "practice and the main tour comes next (e.g. \"Great, that wraps up the practice. The main tour is next!\"). " +
         "Do NOT name or describe the next place, do NOT say you are heading anywhere, and do NOT ask a question.";
     }
@@ -289,7 +514,7 @@
       "(e.g. \"So, how are you liking CODA so far?\")";
     if (upcoming.probe) {
       probeLine = "immediately keep chatting as you set off walking, leading with ONE short question on this theme — " +
-        upcoming.probe + " — PERSONALIZED to what they've already told you (tie it to their major, job, or interests rather than asking it generically). If they have told you nothing about themselves yet, ask it plainly — NEVER invent facts about them";
+        upcoming.probe + ". " + PLAIN_Q + " The question asks about the visitor's own experience of this theme and nothing else: do NOT ask about the place you are heading to, about its name, or about what is done there";
     }
     return stay +
       "AS SOON AS they signal they're done here — e.g. 'no more questions', 'I'm good', 'nothing else', 'let's go', " +
@@ -332,7 +557,8 @@
     waiting: "",   // persona box is open: the visitor answers in the box, not with the talk button
   };
   const dock = { el: null, btn: null, label: null, state: "off", speaking: false, thinkTimer: null, raf: 0, an: null,
-                 greeting: false, greetHeard: false, greetTimers: [], yourTurn: false };
+                 greeting: false, greetHeard: false, greetTimers: [], yourTurn: false,
+                 walkLock: false, walkHeard: false, walkStale: false, walkTimers: [] };
   if (PTT) {
     document.body.classList.add("ptt");
     const d = document.createElement("div");
@@ -363,6 +589,7 @@
   function settleDock() {
     if (!dock.el || dock.state === "off" || dock.state === "connecting" || dock.state === "listening") return;
     if (dock.greeting) return setDock("greeting");   // welcome still playing (or about to start)
+    if (dock.walkLock) return setDock("locked");     // a walk has just started: Mimi's first line comes first
     // talk button off: "locked" while the A/B line plays (no barge-in), "waiting" while the persona box is open
     if (S.voice && S.voice.micAllowed === false) return setDock(dock.speaking ? "locked" : "waiting");
     if (dock.speaking) return setDock("speaking");
@@ -389,9 +616,37 @@
     dbg("dock: greeting lock OFF (" + why + ")");
     settleDock();
   }
+  // Lock the button from the start of a walk until Mimi's first line of that walk has been spoken, so the
+  // visitor cannot talk (and cut her off) before she has said where they are going and asked her question.
+  // Without it the button showed "Tap to talk" for a moment between the start of the video and her voice.
+  // No lock when that line has already been spoken (it can come before the video starts). Safety: unlock
+  // when no voice starts within 8 s, and never keep it locked longer than 40 s.
+  // lineComing: the caller asks for that line itself after this call (Skip, forced move, Stage 2 card), so the
+  // lock is always set; a voice still playing at that moment is the previous line and does not end the lock.
+  function beginWalkLock(lineComing) {
+    if (!dock.el || dock.state === "off" || dock.state === "connecting") return;
+    const last = S.messages[S.messages.length - 1];
+    if (!lineComing && !dock.speaking && last && last.role === "assistant") return;   // her line is already over
+    endWalkLock("");
+    dock.walkLock = true; dock.walkHeard = lineComing ? false : dock.speaking; dock.walkStale = !!lineComing && dock.speaking;
+    dock.walkTimers = [
+      setTimeout(() => { if (dock.walkLock && !dock.walkHeard) endWalkLock("no voice within 8s"); }, 8000),
+      setTimeout(() => { if (dock.walkLock) endWalkLock("40s cap"); }, 40000),
+    ];
+    dbg("dock: walk lock ON" + (dock.walkHeard ? " (already speaking)" : ""));
+    if (dock.state !== "listening") setDock("locked");
+  }
+  function endWalkLock(why) {
+    if (!dock.walkLock) return;
+    dock.walkLock = false; dock.walkTimers.forEach(clearTimeout); dock.walkTimers = [];
+    if (why) dbg("dock: walk lock OFF (" + why + ")");
+    if (dock.state === "locked") dock.state = "idle";
+    settleDock();
+  }
   function onDockTap() {
     dbg("dock tap (state=" + dock.state + ")");
     if (dock.greeting) return;   // button is disabled anyway; belt and braces
+    if (dock.walkLock && dock.state !== "listening") return;
     if (!S.voiceOn || !S.voice) { startVoice(S.messages.length === 0); return; }
     if (dock.state === "listening") {
       const sent = S.voice.stopTalking();
@@ -431,6 +686,7 @@
   // ---------------------------------------------------------------- voice
   async function startVoice(greet) {
     if (S.voice) { dbg("startVoice IGNORED — a voice session already exists"); return; }  // no duplicate sessions
+    if (S.tourOver) { dbg("startVoice IGNORED — the tour is over"); return; }
     const voiceUI = INPUT_MODE !== "text";
     if (voiceUI) { els.mic.disabled = true; els.mic.textContent = "🎤 Connecting…"; }
     setDock("connecting");
@@ -443,9 +699,17 @@
                      getPhase: () => S.phase, onPending: setThinking, inputEl: els.textInput,
                      searchHint: SEARCH_HINT, onError: (e) => console.error("[voice]", e),
                      pushToTalk: PTT,
+                     textHistory: new URLSearchParams(location.search).get("hist") !== "audio",   // ?hist=audio keeps past turns as audio
+                     // when the robot's voice starts/ends and when the visitor starts/ends a turn (session log)
+                     onTiming: (k, d) => {
+                       if (k === "user_talk_start" || k === "user_speech_start") S._userTalkAt = Date.now();
+                       else if (k === "user_talk_end" || k === "user_speech_end") S._userTalkAt = 0;
+                       logEv("speech", Object.assign({ k, stop: S.currentStop || null, phase: S.phase }, d || {}));
+                     },
                      onSpeaking: (on) => {
                        dock.speaking = on;
                        if (dock.greeting) { if (on) dock.greetHeard = true; else if (dock.greetHeard) { endGreetingLock("welcome finished"); return; } }
+                       if (dock.walkLock) { if (on) dock.walkHeard = true; else if (dock.walkStale) dock.walkStale = false; else if (dock.walkHeard) { endWalkLock("first line finished"); return; } }
                        if (on && dock.state === "thinking") dock.state = "idle";
                        settleDock();
                      },
@@ -457,11 +721,17 @@
       const preTour = greet || S.phase === "pretour";
       const initInstr = preTour ? phaseInstructions(preTourCtx()) : systemPrompt();
       dbg("[" + BUILD + "] connect: " + (preTour ? "PRE-TOUR ctx (first stop = " + (S.stops[S.seq[0]] || {}).name + ")" : "base ctx"));
-      await S.voice.connect({ instructions: initInstr, greetText: GREETING, history: S.messages, greet });
+      const v = S.voice;
+      await v.connect({ instructions: initInstr, greetText: GREETING, history: S.messages, greet });
+      if (S.voice !== v) {   // stopped while connecting (tour ended, e.g. a bookmark jump): no greeting, no session
+        dbg("startVoice: stopped while connecting -> disconnected");
+        try { v.disconnect(); } catch (e) {}
+        return;
+      }
       S.voiceOn = true;
       startSessionTimer();   // session time cap starts when the session actually begins (both modes)
       if (voiceUI) els.mic.textContent = "🎤 Stop Voice";
-      if (PTT && greet) beginGreetingLock();   // Mimi speaks first: lock until her welcome ends
+      if (PTT && greet && !S._greetSkipped) beginGreetingLock();   // Mimi speaks first: lock until her welcome ends
       setDock("idle"); settleDock();
     } catch (e) {
       console.error("[voice] connect failed", e);
@@ -488,21 +758,43 @@
     S.tourOver = true;
     _ended = true; if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }   // stop the session-limit timer
     stopVoice(); hideDock();
-    push("assistant", "That's the end of our tour — thanks so much for coming along, it was great showing you around CODA! 👋");
+    notice("That's the end of our tour — thanks so much for coming along, it was great showing you around CODA! 👋");
     if (els.mic) els.mic.style.display = "none";
     if (els.textInput) els.textInput.disabled = true;
     if (els.sendBtn) els.sendBtn.disabled = true;
     if (els.options) els.options.style.display = "none";
     if (els.exitArea) els.exitArea.style.display = "none";
     setProgress("Tour complete");
+    S.currentStop = null; S.videoPlaying = false;   // no arrival handling after this
+    try { els.video.pause(); } catch (_) {}
+    postSurvey(showThanks);   // research: post-survey first; then the closing clip on the thank-you screen
+  }
+  // Last screen: the closing clip and a thank-you line. Nothing comes after it.
+  function showThanks(saved) {
     if (els.skip) els.skip.disabled = true;   // nothing left to skip to
     if ($("backBtn")) $("backBtn").disabled = true;
-    if (S.farewell) {   // closing clip (no arrival handling: currentStop is cleared)
-      S.currentStop = null; S.videoPlaying = false;
-      els.videoSource.src = `/video/${S.farewell}`;
-      els.video.load(); els.video.muted = true;
-      const p = els.video.play(); if (p && p.catch) p.catch(() => {});
-    }
+    const g = $("thanksGate"), v = $("tyVideo");
+    if (!g) return;
+    $("tyText").textContent = saved
+      ? "Your answers are saved. The session is complete and you can close this page."
+      : "The tour is complete. You can close this page.";
+    if (S.farewell) {
+      // The closing clip plays ONCE and stays on its last frame. Mimi's recorded goodbye line
+      // (static/clips/farewell.wav, record_farewell.py) plays with it; without the file the clip is silent.
+      v.src = `/video/${S.farewell}`; v.muted = true; v.loop = false; v.removeAttribute("loop");
+      // The closing clip runs at 1.5x (the goodbye line stays at normal speed). Set again on "play":
+      // loading a new source resets the rate.
+      v.defaultPlaybackRate = 1.5; v.playbackRate = 1.5;
+      v.addEventListener("play", () => { v.playbackRate = 1.5; });
+      const p = v.play(); if (p && p.catch) p.catch(() => {});
+      try {
+        const a = new Audio("/static/clips/farewell.wav");
+        const q = a.play(); if (q && q.catch) q.catch((e) => dbg("farewell line not played: " + (e && e.name)));
+        logEv("farewell", { k: "shown" });
+      } catch (e) {}
+    } else v.style.display = "none";
+    g.classList.add("show");
+    dbg("thank-you screen");
   }
   if (els.exitBtn) els.exitBtn.addEventListener("click", endTour);
   if (els.skip) els.skip.addEventListener("click", nextStep);
@@ -512,8 +804,16 @@
     const t = (els.textInput && els.textInput.value || "").trim();
     if (!t || !S.voice || !S.voice.submitUserText) return;
     els.textInput.value = "";
+    logEv("speech", { k: "user_send", stop: S.currentStop || null, phase: S.phase, chars: t.length, typed_ms: _typeStart ? Date.now() - _typeStart : null });
+    _typeStart = 0;
     S.voice.submitUserText(t);
   }
+  // text mode: when the visitor starts typing a message (first character of a new message)
+  let _typeStart = 0;
+  if (els.textInput) els.textInput.addEventListener("input", () => {
+    if (!els.textInput.value) { _typeStart = 0; return; }
+    if (!_typeStart) { _typeStart = Date.now(); logEv("speech", { k: "user_typing_start", stop: S.currentStop || null, phase: S.phase }); }
+  });
   if (els.sendBtn) els.sendBtn.addEventListener("click", submitText);
   if (els.textInput) els.textInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitText(); });
 
@@ -580,6 +880,7 @@
     }
     setThinking(false);
     if (!S.busyAB) { push("assistant", shown); focusInput(); }
+    if (S.videoPlaying && INPUT_MODE !== "text") steerWalk((S.walkUserN || 0) + 1);   // voice: next side for the next reply
     // Model produced a move-on transition during Q&A -> advance the video now (don't rely solely on
     // check_proceed, which can disagree and leave the transition spoken but the walk not started).
     if (!S.videoPlaying && !S.busyAB && S.phase === "qa" && S.stopIndex < S.seq.length && _looksLikeTransition(shown)) {
@@ -591,39 +892,90 @@
   async function onUserText(text) {
     dbg("onUserText: " + JSON.stringify(text));
     push("user", text);
+    if (S.videoPlaying && S.phase === "walking") {   // one visitor turn on this walk = one side further
+      S.walkUserN = (S.walkUserN || 0) + 1;
+      if (INPUT_MODE === "text") steerWalk(S.walkUserN);
+    }
     // Arrival gate: the video has ended and we've been waiting for the visitor to react
     // to the robot's last line. THIS utterance is that reaction -> show A/B now (it opens
     // by reacting to these words). A/B never appears before a visitor utterance.
     if (S.awaitingArrivalUtterance) { dbg("arrival utterance -> runAB"); S.awaitingArrivalUtterance = false; runAB(S.arrivalStop); return; }
     if (S.busyAB || S.videoPlaying || S.stopIndex >= S.seq.length) { dbg("skip proceed-check (busyAB/video/done)"); return; }
     // Does the visitor want to move on to the next stop?
+    // Three answers: "proceed", "stay", "unclear" (the reply could not be understood, e.g. misheard speech).
+    //   start of the tour: an unclear reply starts the tour (only a refusal or a question holds it back)
+    //   at a stop:         the second unclear reply in a row moves on (a wrong move cuts the Q&A short and cannot
+    //                      be undone, so one unclear reply is not enough; the robot asks again by itself)
+    // A forced start speaks the line that names the stop itself (skipToNextStop), because the robot's own reply
+    // to a reply it did not understand is not that line.
     const lastRobot = [...S.messages].reverse().find((m) => m.role === "assistant")?.text || "";
+    const ph = S.phase;
     try {
       const d = await fetch("/check_proceed", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ robot_message: lastRobot, user_message: text }),
+        body: JSON.stringify({ robot_message: lastRobot, user_message: text, phase: ph }),
       }).then((r) => r.json());
-      dbg("check_proceed -> " + d.wants_to_proceed);
-      if (d.wants_to_proceed && !S.videoPlaying) playStop(S.seq[S.stopIndex]);   // (model-transition may have already advanced)
+      const dec = d.decision || (d.wants_to_proceed ? "proceed" : "stay");
+      S.unclearN = dec === "unclear" ? (S.unclearN || 0) + 1 : 0;
+      const open = !S.videoPlaying && !S.busyAB && S.stopIndex < S.seq.length;
+      const force = dec === "unclear" && open && (ph === "pretour" || S.unclearN >= 2);
+      dbg("check_proceed -> " + dec + (dec === "unclear" ? " (" + S.unclearN + " in a row" + (force ? ", moving on" : "") + ")" : ""));
+      logEv("proceed", { k: dec, phase: ph, stop: S.currentStop || null, unclear_n: S.unclearN, forced: force });
+      if (dec === "proceed" && !S.videoPlaying) playStop(S.seq[S.stopIndex]);   // (model-transition may have already advanced)
+      else if (force) {
+        S.unclearN = 0;
+        if (S.voice) { if (S.voice.interrupt) S.voice.interrupt(); else S.voice.cancelResponse(); }
+        await skipToNextStop();
+      }
     } catch (e) { console.error("[proceed]", e); }
   }
 
   // Phones (video-only view): the native play bar is hidden by default — at each walk start
   // and on arrival — and appears only when the visitor taps the video.
   const IS_PHONE = IS_M;
-  if (IS_PHONE) {
+  // Participants cannot operate the walk video: no play bar, no click, no menu, no picture-in-picture. With the
+  // play bar a finished walk video could be started again at a stop (the tour ignored it and nothing was logged).
+  // The admin view (?admin=1) keeps the native controls, on phones after a tap as before.
+  const VIDEO_LOCK = !ADMIN;
+  if (VIDEO_LOCK) {
+    document.body.classList.add("vlock");
+    els.video.controls = false; els.video.removeAttribute("controls");
+    els.video.disablePictureInPicture = true; els.video.disableRemotePlayback = true;
+    els.video.setAttribute("controlsList", "nodownload nofullscreen noremoteplayback noplaybackrate");
+    els.video.tabIndex = -1; els.video.style.pointerEvents = "none";
+    const box = document.getElementById("videoContainer");
+    if (box) box.addEventListener("contextmenu", (e) => e.preventDefault());
+  } else if (IS_PHONE) {
     els.video.controls = false;
     els.video.addEventListener("click", () => { if (!els.video.controls) els.video.controls = true; });
   }
+  // Autoplay refused (e.g. iOS Low Power Mode): with no play bar, a button over the video starts the walk.
+  let _tapEl = null;
+  function showTapToPlay(on) {
+    const box = document.getElementById("videoContainer");
+    if (!box || (!on && !_tapEl)) return;
+    if (!_tapEl) {
+      _tapEl = document.createElement("button");
+      _tapEl.type = "button"; _tapEl.id = "videoTap"; _tapEl.textContent = "\u25B6 Tap to start walking";
+      _tapEl.style.cssText = "position:absolute;inset:0;margin:auto;width:max-content;height:max-content;padding:14px 22px;" +
+        "font-size:18px;font-weight:600;border:0;border-radius:999px;background:rgba(0,0,0,.72);color:#fff;cursor:pointer;z-index:5;display:none;";
+      if (getComputedStyle(box).position === "static") box.style.position = "relative";
+      _tapEl.addEventListener("click", () => { showTapToPlay(false); startWalkVideo(); });
+      box.appendChild(_tapEl);
+    }
+    _tapEl.style.display = on ? "block" : "none";
+  }
 
   // ---------------------------------------------------------------- tour flow
-  function playStop(name) {
+  function playStop(name, lineComing) {
     // first main-tour stop: the Stage 2 card comes first, the walk starts when it is passed
     // (skipToNextStop also speaks the line that names the stop: it was held back while the card was up)
     if (needStage2(name)) { stage2Gate(name).then((ok) => { if (ok) skipToNextStop(); }); return; }
     dbg("playStop: " + name);
+    logEv("walk", { k: "start", stop: name, practice: isPractice(name) });
     if (dock.yourTurn) { dock.yourTurn = false; settleDock(); }   // the Q&A cue ends when the walk starts (Skip)
-    S.phase = "walking"; S.currentStop = name; S.videoPlaying = true; S.walkAnnounced = false;
+    S.phase = "walking"; S.currentStop = name; S.videoPlaying = true; S.walkAnnounced = false; S.unclearN = 0;
+    S.walkUserN = 0; S.walkAskN = 1;   // side 0 = the opening question of the walk
     els.placeholder.style.display = "none";
     els.videoSource.src = `/video/${vidOf(name)}`;
     els.video.style.display = "block"; els.video.load();
@@ -638,20 +990,25 @@
     setProgress(stopLabel(name));
     // steer the model into WALKING mode (resets any prior arrival/Q&A context); the robot
     // names the destination once at the start of the walk, then small-talks.
+    // A persona box closed without a choice (Skip / Back) leaves the voice muted and the mic off
+    // (runAB set both); every walk starts with both back on.
+    if (S.voice) { S.voice.setMuted(false); S.voice.setMicEnabled(true); }
+    beginWalkLock(lineComing);
     S.voice && S.voice.setAutoRespond && S.voice.setAutoRespond(true);   // model chats freely while walking
-    S.voice && S.voice.setInstructions(phaseInstructions(walkingCtx()));
+    S.voice && S.voice.setInstructions(phaseInstructions(walkingCtx()), walkReminder());
   }
 
   // Start (or resume) the walk video. If the browser refuses autoplay (e.g. iOS Low Power
   // Mode), show the native controls and ask the visitor to tap play so the tour can continue.
   function startWalkVideo() {
     els.video.muted = true;
+    S._walkPlayAt = Date.now();
     const p = els.video.play();
     if (p && p.catch) p.catch((e) => {
       dbg("video.play() rejected: " + (e && e.name));
       if (!S.videoPlaying) return;   // Skip/Back already moved on to the arrival: the walk is not waiting for a tap
-      els.video.controls = true;
-      setProgress(`▶ Tap play on the video to start walking to ${S.stops[S.currentStop].name}`);
+      if (VIDEO_LOCK) showTapToPlay(true); else els.video.controls = true;
+      setProgress(`▶ Tap play on the video to start walking to ${placeTag(S.currentStop)}`);
     });
   }
   // Phones pause media when the tab goes to the background; resume the walk on return.
@@ -664,16 +1021,125 @@
   // Per-stop playback rate (chill/staircase 1x, others 2x); enforce on each play
   // (covers programmatic play + manual native-control play, and survives source reloads).
   els.video.addEventListener("play", () => {
+    // No walk is in progress, so this is the finished video started again (media key, remote control): stop it on
+    // its last frame and record it. A play() the app itself just made (Back / Jump) is not counted.
+    if (VIDEO_LOCK && !S.videoPlaying && Date.now() - (S._walkPlayAt || 0) > 1500) {
+      logEv("walk", { k: "video_replay_blocked", stop: S.currentStop || null });
+      try { els.video.pause(); if (isFinite(els.video.duration)) els.video.currentTime = els.video.duration; } catch (e) {}
+      return;
+    }
     els.video.playbackRate = rateFor(S.currentStop);
     if (S.videoPlaying && S.currentStop) setProgress(stopLabel(S.currentStop));
   });
 
-  function onVideoEnded() {
+  // Arrival without a visitor reply. The A/B step normally opens on the visitor's next utterance after the
+  // video ended. Two cases would leave the tour waiting for ever, so they open it too:
+  //   - the visitor's reply to the robot's last walking line is already the latest message  -> at once
+  //   - nobody says anything for ARRIVAL_WAIT_MS after the robot has stopped talking         -> after the wait
+  // The wait does not run while the robot is speaking or answering, while the visitor is talking or typing,
+  // or while the page is hidden. Both cases are logged (event "arrival": already_replied / timeout).
+  const ARRIVAL_WAIT_MS = 20000;
+  // 2026-12-15: both waits are OFF. The tour moves on only when the visitor says something (arrival) or asks to
+  // move on (Q&A); nothing opens A/B or starts the next video on a timer, and an open talk button is never closed
+  // for the visitor. In the session of 2026-12-15 the 8 s wait cut visitors off in the middle of a sentence.
+  // Set to true to bring the waits back (they then also need the microphone level from realtime-voice.js).
+  const AUTO_ADVANCE = false;
+  let _arrTimer = null;
+  function arrivalWatch(name) {
+    clearInterval(_arrTimer);
+    if (!AUTO_ADVANCE) return;
+    let idleSince = Date.now();
+    _arrTimer = setInterval(() => {
+      if (!S.awaitingArrivalUtterance || S.arrivalStop !== name || S.busyAB) { clearInterval(_arrTimer); _arrTimer = null; return; }
+      const v = S.voice;
+      const talking = !!S._userTalkAt && Date.now() - S._userTalkAt < 60000;
+      // Talk button held open (tapped to talk, not tapped again): the same wait runs, and when it is over the
+      // turn is sent for the visitor, so a forgotten button cannot hold the tour at this stop.
+      const held = dock.state === "listening" && !!(v && v.stopTalking);
+      // An open talk button counts as "the visitor is talking" while the microphone still hears a voice, and for
+      // ARRIVAL_WAIT_MS after the last voice (or after the tap). Only then is the turn sent for the visitor.
+      // A browser that gives no microphone level: 60 s after the tap.
+      const heldBusy = held && Date.now() - Math.max(S._userTalkAt || 0, v.voiceAt || 0) < (v.voiceMeter ? ARRIVAL_WAIT_MS : 60000);
+      const busy = heldBusy || dock.speaking || (!held && (dock.state === "listening" || talking)) || document.hidden ||
+        !!(v && (v._responseActive || v._aborter)) || !!(els.textInput && els.textInput.value);
+      if (busy) { idleSince = Date.now(); return; }
+      if (Date.now() - idleSince < ARRIVAL_WAIT_MS) return;
+      clearInterval(_arrTimer); _arrTimer = null;
+      if (held) {
+        dbg("arrival: talk button still open after " + ARRIVAL_WAIT_MS / 1000 + "s -> turn sent for the visitor");
+        logEv("arrival", { k: "auto_send", stop: name, wait_ms: ARRIVAL_WAIT_MS });
+        const sent = v.stopTalking();
+        setDock(sent ? "thinking" : "idle");
+        if (sent) dock.thinkTimer = setTimeout(() => { if (dock.state === "thinking") { dock.state = "idle"; settleDock(); } }, 12000);
+        // Its transcript opens the ratings (onUserText). No transcript (nothing was said): open them anyway.
+        setTimeout(() => {
+          if (S.awaitingArrivalUtterance && S.arrivalStop === name && !S.busyAB) { dbg("arrival: no transcript after the sent turn -> runAB"); S.awaitingArrivalUtterance = false; runAB(name); }
+        }, 4000);
+        return;
+      }
+      dbg("arrival: no visitor reply for " + ARRIVAL_WAIT_MS / 1000 + "s -> runAB");
+      logEv("arrival", { k: "timeout", stop: name, wait_ms: ARRIVAL_WAIT_MS });
+      S.awaitingArrivalUtterance = false; runAB(name);
+    }, 500);
+  }
+
+  // The same wait after the description (Q&A): the robot has asked "any questions, or shall we move on?" and nobody
+  // says anything for ARRIVAL_WAIT_MS -> the tour moves on to the next stop by itself (skipToNextStop speaks the line
+  // that names it). Without it a visitor who did not tap the talk button stayed at the stop until the session limit.
+  // A talk button left open is sent for the visitor first, as on arrival; what they said then decides (check_proceed).
+  // Not at the last stop: the tour ends only with the End Tour button. Logged as event "qa": timeout / auto_send.
+  let _qaTimer = null;
+  function qaWatch(name) {
+    clearInterval(_qaTimer); _qaTimer = null;
+    if (!AUTO_ADVANCE) return;
+    if (name === S.seq[S.seq.length - 1]) return;
+    let idleSince = Date.now();
+    _qaTimer = setInterval(() => {
+      if (S.phase !== "qa" || S.currentStop !== name || S.videoPlaying || S.busyAB || S._skipping || S.tourOver) { clearInterval(_qaTimer); _qaTimer = null; return; }
+      const v = S.voice;
+      const talking = !!S._userTalkAt && Date.now() - S._userTalkAt < 60000;
+      const held = dock.state === "listening" && !!(v && v.stopTalking);
+      // An open talk button counts as "the visitor is talking" while the microphone still hears a voice, and for
+      // ARRIVAL_WAIT_MS after the last voice (or after the tap). Only then is the turn sent for the visitor.
+      // A browser that gives no microphone level: 60 s after the tap.
+      const heldBusy = held && Date.now() - Math.max(S._userTalkAt || 0, v.voiceAt || 0) < (v.voiceMeter ? ARRIVAL_WAIT_MS : 60000);
+      const busy = heldBusy || dock.speaking || dock.state === "thinking" || (!held && (dock.state === "listening" || talking)) || document.hidden ||
+        !!(v && (v._responseActive || v._aborter || v._toolBusy)) || !!(els.textInput && els.textInput.value) || S._navBusy;
+      if (busy) { idleSince = Date.now(); return; }
+      // Text mode has no speech to wait for: allow reading time for the robot's last line (~250 wpm).
+      let readMs = 0;
+      if (INPUT_MODE === "text") {
+        const last = S.messages[S.messages.length - 1];
+        if (last && last.role === "assistant") {
+          readMs = String(last.text || "").split(/\s+/).length * 240;
+          if (last.t > idleSince) idleSince = last.t;
+        }
+      }
+      if (Date.now() - idleSince < ARRIVAL_WAIT_MS + readMs) return;
+      if (held) {                                 // the watch keeps running: the reply to that turn decides
+        idleSince = Date.now();
+        dbg("qa: talk button still open after " + ARRIVAL_WAIT_MS / 1000 + "s -> turn sent for the visitor");
+        logEv("qa", { k: "auto_send", stop: name, wait_ms: ARRIVAL_WAIT_MS });
+        const sent = v.stopTalking();
+        setDock(sent ? "thinking" : "idle");
+        if (sent) dock.thinkTimer = setTimeout(() => { if (dock.state === "thinking") { dock.state = "idle"; settleDock(); } }, 12000);
+        return;
+      }
+      clearInterval(_qaTimer); _qaTimer = null;
+      dbg("qa: no visitor reply for " + ARRIVAL_WAIT_MS / 1000 + "s -> moving on");
+      logEv("qa", { k: "timeout", stop: name, wait_ms: ARRIVAL_WAIT_MS });
+      skipToNextStop();
+    }, 500);
+  }
+
+  function onVideoEnded(fromNav) {
     if (IS_PHONE) els.video.controls = false;   // arrival: freeze on the last frame, no play bar
     // Only a walk in progress can arrive: replaying the finished video (play bar) is not a second arrival.
     if (!S.currentStop || !S.videoPlaying) return;
     const name = S.currentStop;
     S.videoPlaying = false; S.stopIndex += 1; S.phase = "arrival";
+    endWalkLock("arrived");
+    logEv("walk", { k: "end", stop: name, practice: isPractice(name) });
     setProgress(stopLabel(name));
     // A/B appears only when BOTH hold: the video has ended (now) AND the visitor has
     // reacted to the robot's last line. So just arm the arrival gate and let the
@@ -686,13 +1152,21 @@
     S.voice && S.voice.setAutoRespond && S.voice.setAutoRespond(false);  // don't let VAD auto-reply talk over the A/B line
     S.voice && S.voice.setInstructions(phaseInstructions(arrivalHoldCtx()));
     dbg("arrival: video ended, awaiting visitor reaction before A/B");
-    // Last stop reached (no next stop): offer an End Tour button so the visitor can finish
-    // after they're done asking about this final spot.
-    if (S.stopIndex >= S.seq.length && els.exitArea) {
-      els.exitArea.style.display = "block"; dbg("last stop: exit button shown");
+    // The End Tour button of the last stop is shown later, once the persona is chosen (resumeQA).
+    if (fromNav === true) return;                 // Skip / Back / Jump opens the persona box itself
+    const last = S.messages[S.messages.length - 1];
+    if (last && last.role === "user" && last.phase === "walking" && last.stop === name && !dock.speaking) {
+      dbg("arrival: the visitor already replied to the last walking line -> runAB");
+      logEv("arrival", { k: "already_replied", stop: name });
+      S.awaitingArrivalUtterance = false; runAB(name);
+      return;
     }
+    arrivalWatch(name);
   }
-  els.video.addEventListener("ended", onVideoEnded);
+  els.video.addEventListener("ended", () => onVideoEnded());
+  // walk video actually moving / stopped (autoplay refusal, background tab, rotation): for walk-time accounting
+  els.video.addEventListener("playing", () => { showTapToPlay(false); if (S.videoPlaying) logEv("walk", { k: "video_play", stop: S.currentStop, pos: Math.round(els.video.currentTime * 10) / 10 }); });
+  els.video.addEventListener("pause", () => { if (S.videoPlaying && !els.video.ended) logEv("walk", { k: "video_pause", stop: S.currentStop, pos: Math.round(els.video.currentTime * 10) / 10 }); });
 
   // Next button: jump to the next checkpoint without waiting.
   //   walking            -> arrive now and open the persona box
@@ -704,6 +1178,10 @@
   // "walk starts" and "persona box". Skip goes to the next one, Back to the previous one.
   // Both first stop whatever Mimi is saying, so they also work while her voice is playing.
   async function settle() {
+    S._greetSkipped = true;                       // Skip / Back: the welcome (if still to come) is dropped
+    S._navSeq = (S._navSeq || 0) + 1;             // a transition line still held back (skipToNextStop lazy) is dropped
+    endWalkLock("skip / back");
+    if (dock.greeting) endGreetingLock("skipped");
     if (S.voice) { if (S.voice.interrupt) S.voice.interrupt(); else S.voice.cancelResponse(); }
     for (let i = 0; i < 60 && S._skipping; i++) await new Promise((r) => setTimeout(r, 50));   // transition line being cut
     await new Promise((r) => setTimeout(r, 0));   // let the interrupted step finish its own bookkeeping
@@ -722,7 +1200,7 @@
     const toEnd = () => { if (S.currentStop === name && !S.videoPlaying) { try { els.video.pause(); els.video.currentTime = els.video.duration; } catch (e) {} } };
     els.video.addEventListener("loadedmetadata", toEnd, { once: true });
     try { els.video.pause(); } catch (e) {}
-    onVideoEnded();                 // a later native "ended" is ignored (videoPlaying is already false)
+    onVideoEnded(true);             // a later native "ended" is ignored (videoPlaying is already false)
     toEnd();
     runAB(name);
   }
@@ -731,14 +1209,53 @@
     closeBox(); S.awaitingArrivalUtterance = false;
     if (els.exitArea) els.exitArea.style.display = "none";
     S.currentStop = idx > 0 ? S.seq[idx - 1] : null;
-    skipToNextStop();
+    skipToNextStop(true);
+  }
+  // Jump to the first walk of the session: the tour does not start inside that walk but at Mimi's welcome
+  // ("... would you like me to show you around?"), so go back to the state before the tour — first video
+  // loaded and not playing — and have her say the welcome again. The walk starts when the visitor agrees.
+  async function goStart() {
+    closeBox(); S.awaitingArrivalUtterance = false;
+    if (els.exitArea) els.exitArea.style.display = "none";
+    try { els.video.pause(); } catch (e) {}
+    endWalkLock("jump to the start");
+    S.videoPlaying = false; S.currentStop = null; S.stopIndex = 0; S.phase = "pretour"; S.unclearN = 0;
+    S.walkUserN = 0; S.walkAskN = 1;
+    els.placeholder.style.display = "none";
+    els.videoSource.src = `/video/${vidOf(S.seq[0])}`;
+    els.video.style.display = "block"; els.video.load();
+    setProgress(stopLabel(S.seq[0]));
+    dbg("jump: start of the tour (welcome)");
+    const v = S.voice; if (!v) return;
+    // Same as at the real start: Mimi speaks first, so the talk button is locked ("Mimi is saying hello…")
+    // until her welcome has played, instead of offering "Tap to talk" before she has said anything.
+    if (PTT) beginGreetingLock();
+    if (v.setMuted) v.setMuted(false);
+    if (v.setMicEnabled) v.setMicEnabled(true);
+    if (v.setAutoRespond) v.setAutoRespond(true);
+    // A jump from a screen before the tour gets here while the voice is still connecting, and the Skips on the
+    // way have already dropped Mimi's own welcome. A line requested before the connection is open is lost, so
+    // wait for it (voice only; the text driver has no connection to wait for).
+    if ("dc" in v) {
+      for (let i = 0; i < 150 && S.voice === v && !(v.dc && v.dc.readyState === "open"); i++) await pause(100);
+      if (S.voice !== v || !(v.dc && v.dc.readyState === "open")) { dbg("jump: welcome not requested (voice not connected)"); return; }
+      await pause(300);   // the session set-up sent on open goes first
+    }
+    if (S.phase !== "pretour" || S.videoPlaying) return;   // moved on meanwhile (another Skip / Jump)
+    v.setInstructions(phaseInstructions(preTourCtx()));
+    if (PTT) beginGreetingLock();   // again from now: the 8 s "no audio" safety counts from the request
+    dbg("jump: welcome requested");
+    if (v.generateWith) await v.generateWith(systemPrompt() + "\n\nRIGHT NOW: " + GREETING);
   }
   async function nextStep() {
+    if (introOpen()) { if (IN.skip) IN.skip(); return; }
     if (consentOpen()) { if (CN.skip) CN.skip(); return; }
+    if (surveyOpen()) { if (PS.skip) PS.skip(); return; }
     if (S.tourOver || S._navBusy) return;
     S._navBusy = true;
     try {
       if (gateOpen()) {
+        if (gateVis("gateNotes")) { $("ntGo").click(); return; }
         if (gateVis("gateStage2")) { $("s2Go").click(); return; }
         if (gateVis("gateChill")) { $("chillGo").click(); return; }
         if (gateVis("gateOverview")) { $("ovGo").click(); return; }
@@ -753,9 +1270,9 @@
       if (boxOpen() && S._pending) {
         const P = S._pending;
         if (P.survey) { dbg("skip: ratings skipped (" + P.name + ")"); openPersonaBox(); return; }
-        if (P.practice && P.next === "A") { dbg("skip: practice A -> B"); P.next = "B"; setOptionsUI("B"); return; }
+        if (P.practice && P.next === FIRST) { dbg("skip: practice first -> second"); P.next = SECOND; setOptionsUI(SECOND); return; }
         dbg("skip: persona box closed without a choice (" + P.name + ")");
-        closeBox(); skipToNextStop();
+        closeBox(); skipToNextStop(true);
         return;
       }
       if (boxOpen()) return;
@@ -766,22 +1283,30 @@
       }
       if (S.awaitingArrivalUtterance && S.arrivalStop) { dbg("skip: arrived -> persona box"); runAB(S.arrivalStop); return; }
       dbg("skip: stop -> next walk");
-      skipToNextStop();
+      skipToNextStop(true);
     } finally { S._navBusy = false; }
   }
   async function prevStep() {
+    if (introOpen()) { if (IN.back) IN.back(); return; }
     if (consentOpen()) { if (CN.back) CN.back(); return; }
+    if (surveyOpen()) { if (PS.back) PS.back(); return; }
     if (S.tourOver || S._navBusy) return;
     S._navBusy = true;
     try {
       if (gateOpen()) {
         if (gateVis("gateStage2")) { if (S2.cancel) S2.cancel(); return; }   // back to the practice stop
+        if (gateVis("gateNotes")) { $("gateNotes").style.display = "none"; $("gateChill").style.display = ""; return; }   // back to the practice intro card
         if (gateVis("gateChill")) {      // back to the mic check (phones) or to the overview (desktop)
           $("gateChill").style.display = "none";
           if (IS_M) $("gateCheck").style.display = ""; else if (OV.reopen) OV.reopen();
           return;
         }
-        if (gateVis("gateOverview")) { if (OV.back) OV.back(); return; }
+        if (gateVis("gateOverview")) {   // first card of the session: back to the consent screens, else to the pre-survey
+          const sg = $("startGate"), again = () => sg.classList.add("show");
+          if (CN.reopen) { sg.classList.remove("show"); CN.reopen(again); }
+          else if (IN.reopen) { sg.classList.remove("show"); IN.reopen(again); }
+          return;
+        }
         if (gateVis("gatePractice")) { try { stopPractice(); } catch (e) {} $("gatePractice").style.display = "none"; $("gateCheck").style.display = ""; return; }
         if (gateVis("gateCheck") && OV.reopen) OV.reopen();
         return;
@@ -799,7 +1324,7 @@
       }
       if (boxOpen()) {
         const P = S._pending;
-        if (P && P.practice && P.next === "B" && !P.busy) { dbg("back: practice B -> A"); P.next = "A"; setOptionsUI("A"); return; }
+        if (P && P.practice && P.next === SECOND && !P.busy) { dbg("back: practice second -> first"); P.next = FIRST; setOptionsUI(FIRST); return; }
         dbg("back: persona box -> start of this walk"); goWalk(idx);
         return;
       }
@@ -812,7 +1337,8 @@
   // the CURRENT stop (robust to the arrival handler's index changes), and a dedicated forceful
   // instruction is used so the line announces the right place + its themed small talk instead of
   // drifting back into the prior topic. One skip at a time (await) to avoid lag/out-of-order replies.
-  async function skipToNextStop() {
+  const LAZY_LINE_MS = 1500;
+  async function skipToNextStop(lazy) {
     if (S.busyAB || S._skipping) return;
     const curIdx = S.currentStop ? S.seq.indexOf(S.currentStop) : -1;
     const targetIdx = curIdx + 1;                 // the stop AFTER the current one
@@ -827,23 +1353,32 @@
       const nm = dest.name || "the next stop";
       dbg("skipToNextStop -> " + name + " (idx " + targetIdx + ")");
       if (S.voice) S.voice.cancelResponse();
-      playStop(name);                             // video + walking context for later free-chat turns
+      playStop(name, true);                       // video + walking context for later free-chat turns
       // Force the transition line for THIS stop, independent of the prior conversation's momentum.
       const intro = targetIdx === 0;
       const small = intro
         ? "then ask ONE short, friendly intro question, building naturally on anything they've already shared (are they a GT student? what do they study? is this their first time in the CODA building?)"
         : (dest.probe ? ("then PIVOT the small talk to this stop's theme — " + dest.probe +
-                         " — but PERSONALIZE it to what the visitor has already told you so far (their major, work, " +
-                         "interests, hobbies, or anything they mentioned): tie this theme to their own background " +
-                         "rather than asking it generically, and ask just ONE short question. If they have told you " +
-                         "nothing about themselves yet, ask it plainly — NEVER invent facts about them")
+                         ". Ask just ONE short question. " + PLAIN_Q + " The question asks about the visitor's own experience of this theme and nothing else: do NOT ask about the place you are heading to, about its name, or about what is done there")
                       : "then add ONE short, friendly small-talk line that builds on what they've shared");
       const transInstr = systemPrompt() + "\n\nRIGHT NOW: You are setting off walking toward " + nm +
         ". Reply with EXACTLY one short, natural line that FIRST announces you're heading to \"" + nm + "\" by name " +
         "(e.g. \"Alright, let's head over to the " + nm + "!\"), " + small + ". Say the NAME only — do NOT " +
-        "describe the place or say you've arrived. The topic shifts to this new theme (that's fine), but draw on " +
-        "what they've already shared to make it personal. " + personaStyle(S.latestLabel) + " English, 1-2 short sentences.";
-      if (S.voice && S.voice.generateWith) await S.voice.generateWith(transInstr);
+        "describe the place or say you've arrived. The topic shifts to this new theme (that's fine). " + personaStyle(S.latestLabel) + " English, 1-2 short sentences.";
+      if (lazy) {
+        // Admin Skip / Jump: hold the line back for a moment. Another Skip / Back / Jump inside that time
+        // (settle() bumps S._navSeq) means this walk is only being passed through, so no reply is requested.
+        const seq = S._navSeq || 0;
+        for (let i = 0; i < LAZY_LINE_MS / 50 && (S._navSeq || 0) === seq; i++) await new Promise((r) => setTimeout(r, 50));
+        if ((S._navSeq || 0) !== seq || S.currentStop !== name || !S.videoPlaying) {
+          dbg("skip: transition line not requested (moved on from " + name + ")");
+          return;
+        }
+      }
+      const transNote = "The visit to the previous stop is over; the visitor's earlier remarks have been answered. You and the " +
+        "visitor are now setting off walking toward " + nm + ". Your next line announces that you are heading to \"" + nm +
+        "\" by name" + (intro ? "" : " and then asks ONE short question on the new theme") + ". Do not reply to the earlier remarks again.";
+      if (S.voice && S.voice.generateWith) await S.voice.generateWith(transInstr, transNote);
     } finally {
       S._skipping = false;
     }
@@ -871,14 +1406,13 @@
     const recentUser = [...S.messages].reverse().find((m) => m.role === "user")?.text || "";
 
     if (DEPLOY) {
-      // "ours": the visitor's turns so far (same causal window: everything before this choice) go
-      // straight to the server-side embedding predictor, in parallel with generating the two lines.
-      const userTurns = S.messages.filter((m) => m.role === "user").map((m) => ({ role: "user", text: m.text }));
+      // "ours": the visitor's walking talk so far goes straight to the server-side embedding predictor,
+      // in parallel with generating the two lines.
       const [gen, predRes] = await Promise.all([
         generateChoice(name, recentUser),
         fetch("/predict_persona", {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ transcript: userTurns }),
+          body: JSON.stringify({ walk: walkTurns(S.messages, name) }),
         }).then((r) => r.json()).catch((e) => { console.error("[predict]", e); return null; }),
       ]);
       if (!gen.ok) console.warn("[options] generation failed - using the stop's own content");
@@ -895,7 +1429,10 @@
       // First the two ratings (interest in this spot, tiredness), then the persona box. Both lines are
       // generated in the background meanwhile.
       const practice = isPractice(name);
-      S._pending = { name, gen: generateChoice(name, recentUser), practice, next: "A", busy: false, survey: true };
+      // Data collection: the prediction is not used or shown here, and it can be made afterwards from the saved
+      // walking talk, so the embedding call is skipped. ?predict=1 turns it back on (deploy mode always predicts).
+      if (LIVE_PREDICT) predictLive(name);
+      S._pending = { name, gen: generateChoice(name, recentUser), practice, next: FIRST, busy: false, survey: true };
       showSurvey();
       els.options.style.display = "block";
       els.chat.scrollTop = els.chat.scrollHeight;
@@ -941,12 +1478,26 @@
     els.options.dataset.view = "survey";
     const title = els.options.querySelector(".panel-title");
     if (title) title.textContent = "Two quick questions before the robot personas";
+    // The interest question names the place itself; the tiredness question is about the tour so far (not the
+    // moment). The wording is set here, so the page template stays as it is. (Until v96: "You just arrived at X.",
+    // "How interested are you in this place?", "How tired are you right now?", ends "Not at all" / "Very tired".)
+    const lead = $("svLead"), P = S._pending;
+    if (lead) { lead.innerHTML = ""; lead.style.display = "none"; }
+    if (box) {
+      const qi = box.querySelector('.sv-q[data-key="interest"] .sv-text'), qf = box.querySelector('.sv-q[data-key="fatigue"]');
+      if (qi) qi.innerHTML = "How interested are you in " + (P && S.stops[P.name] ? placeTag(P.name) : "this place") + "?";
+      if (qf) {
+        const t = qf.querySelector(".sv-text"), e = qf.querySelector(".sv-ends span");
+        if (t) t.textContent = "How tired do you feel from the tour so far?";
+        if (e) e.textContent = "Not tired at all";
+      }
+    }
   }
   // Ratings answered (or skipped with the Skip button): show the persona box itself.
   function openPersonaBox() {
     const P = S._pending; if (!P) return;
     P.survey = false;
-    setOptionsUI(P.practice ? "A" : null);
+    setOptionsUI(P.practice ? FIRST : null);
   }
   async function saveStopRating(name, r, practice) {
     try {
@@ -970,19 +1521,20 @@
     // In the main tour the box is just the title and the two buttons.
     els.options.dataset.view = "";            // leave the ratings view
     els.options.classList.toggle("compact", !step);
-    els.options.dataset.step = step || "";   // practice: the column whose turn it is gets a frame (style.css)
+    els.options.dataset.step = step ? shownAs(step) : "";   // practice: the column whose turn it is gets a frame (style.css)
     if (!step) {
-      if (title) title.textContent = OPT_TITLE;
-      ["A", "B"].forEach((k) => { btn[k].disabled = false; btn[k].style.opacity = ""; btn[k].innerHTML = `<i class="ab-badge">${k}</i>${k === "A" ? "Functional" : "Social"}<span class="ab-desc">${AB_DESC[k]}</span>`; });
+      const P0 = S._pending;
+      if (title) { if (P0 && S.stops[P0.name]) title.innerHTML = "Choose the robot's persona for " + placeTag(P0.name); else title.textContent = OPT_TITLE; }
+      ["A", "B"].forEach((k) => { btn[k].disabled = false; btn[k].style.opacity = ""; btn[k].innerHTML = `<i class="ab-badge">${shownAs(k)}</i>${k === "A" ? "Functional" : "Social"}<span class="ab-desc">${AB_DESC[k]}</span>`; });
       return;
     }
-    if (title) title.textContent = step === "A"
+    if (title) title.textContent = step === FIRST
       ? "Practice (1/2): listen to robot persona A first."
       : "Practice (2/2): now listen to robot persona B at the same spot.";
     ["A", "B"].forEach((k) => {
       const on = k === step;
       btn[k].disabled = !on; btn[k].style.opacity = "";
-      btn[k].textContent = "Listen to " + k;
+      btn[k].textContent = "Listen to " + shownAs(k);
     });
   }
   // Practice round: play the clicked guide's line; after A show the box again for B; after B go to Q&A.
@@ -993,15 +1545,22 @@
     P.busy = true;
     els.options.style.display = "none";
     const res = await P.gen;
-    const text = chosenLine(P.name, label, res);
-    dbg("practice: guide " + label);
+    let text = chosenLine(P.name, label, res), variant = "";
+    // Swapped order: Social is heard first and Functional last, so the closing question ("... or shall we start the
+    // main tour?") belongs to the Functional line. The stop has its own scripts for that (a2 / b2, recorded too).
+    if (AB_SWAP) {
+      const st = S.stops[P.name] || {}, k = label === "A" ? "a" : "b";
+      const base = String(st[k] || "").trim(), alt = String(st[k + "2"] || "").trim();
+      if (alt && base && text.endsWith(base)) { text = (text.slice(0, text.length - base.length).trim() + " " + alt).trim(); variant = "2"; }
+    }
+    dbg("practice: guide " + label + (variant ? " (script " + (label === "A" ? "a" : "b") + "2)" : ""));
     if (text) {
       push("assistant", text);
-      if (S.voice) { S.voice.setMuted(false); await S.voice.speak(text); }
+      if (S.voice) { S.voice.setMuted(false); await speakLine(P.name, label, text, variant); }
     }
-    if (label === "A") {
-      P.next = "B"; P.busy = false;
-      setOptionsUI("B"); els.options.style.display = "block";
+    if (label === FIRST) {
+      P.next = SECOND; P.busy = false;
+      setOptionsUI(SECOND); els.options.style.display = "block";
       return;
     }
     S._pending = null; setOptionsUI(null);
@@ -1018,6 +1577,8 @@
       const snapshot = S.messages.slice();   // conversation at the moment of the choice (saved with the label)
       els.options.style.display = "none";
       S.latestLabel = label; S.personaChosen = true;
+      S.choices[name] = label;
+      logEv("choice", { stop: name, label });
       // The utterances were generated in the background while the visitor chose — usually
       // already ready, so awaiting is instant. A "…" placeholder appears ONLY if generation
       // is still in flight (microtask-fast resolves are removed before they ever paint).
@@ -1046,11 +1607,43 @@
     return label === "A" ? (s.ff || "") : [s.ff, s.as].filter(Boolean).join(" ");
   }
 
+  // Speak a persona line (voice). The fixed description of a stop is played from a recording made once in
+  // the same voice (static/clips, record_clips.py); only the generated opening line is spoken live. The
+  // recorded text is added to the model's conversation (playClip), so it knows what it said. The whole line
+  // is read by the model, as before, when: the stop has no valid recording (S.clips lists the valid ones),
+  // the line does not end with the stop's script, the session is in text mode, or the page has ?clip=0.
+  const CLIPS_ON = new URLSearchParams(location.search).get("clip") !== "0";
+  const CLIP_GAP_MS = 500;
+  async function speakLine(name, label, text, variant) {
+    const k = (label === "A" ? "a" : "b") + (variant || "");
+    const script = String((S.stops[name] || {})[k] || "").trim();
+    const url = CLIPS_ON && (S.clips || {})[name + "_" + k];
+    if (!(url && S.voice.playClip && script && text.endsWith(script))) { await S.voice.speak(text); return; }
+    const pre = new Audio(url); pre.preload = "auto"; pre.load();   // buffer it while the opening line is spoken
+    const nod = text.slice(0, text.length - script.length).trim();
+    const seq = S._navSeq || 0;
+    dbg("clip: opening line live " + JSON.stringify(nod) + ", description from the recording " + name + "_" + k);
+    logEv("clip", { stop: name, label, opening_words: nod.split(/\s+/).filter(Boolean).length });
+    if (nod) {
+      await S.voice.speak(nod);
+      // The "audio stopped" event comes when the server has sent the last sound; the browser is still playing
+      // its tail for a moment, and a short line ("Okay.") then overlapped the recording. Leave a short pause.
+      await new Promise((r) => setTimeout(r, CLIP_GAP_MS));
+    }
+    if ((S._navSeq || 0) !== seq) return;                           // Skip / Back during the opening line
+    if (await S.voice.playClip(pre, script)) {
+      dbg("clip: recorded description played and added to the conversation: " + JSON.stringify(script));
+    } else {                                                        // the recording could not be played: read it live
+      dbg("clip: recording did not play -> the model reads the description");
+      logEv("clip", { stop: name, label, k: "fallback_live" });
+      await S.voice.speak(script);
+    }
+  }
   async function chooseAndSpeak(name, chosenText) {
     push("assistant", chosenText);      // exact chosen line shown on screen
     if (S.voice) {
       S.voice.setMuted(false);          // unmute so the chosen line is audible
-      await S.voice.speak(chosenText);  // spoken in the SAME realtime voice as the rest of Mimi
+      await speakLine(name, S.latestLabel, chosenText);   // SAME realtime voice as the rest of Mimi (live or recorded)
     }
     S.busyAB = false;
     resumeQA(name, chosenText);
@@ -1067,23 +1660,55 @@
       S.voice.setAutoRespond && S.voice.setAutoRespond(true);   // re-enable model replies for Q&A
       S.voice.setInstructions(phaseInstructions(qaCtx(name, desc || "")));
     }
+    // Last stop: End Tour appears only now, after the ratings and the persona choice, so the last stop
+    // cannot be left without them. The visitor presses it when done asking about this final spot.
+    if (name === S.seq[S.seq.length - 1] && els.exitArea && !S.tourOver) {
+      els.exitArea.style.display = "block"; dbg("last stop: exit button shown");
+    }
     settleDock();
     focusInput();   // A/B chosen line just shown -> return cursor to the input (text mode)
+    qaWatch(name);  // nobody answers the closing question for ARRIVAL_WAIT_MS -> on to the next stop
   }
 
 
+  // Model input = WALKING TALK ONLY: what the visitor said before the tour and while walking (phase "pretour" /
+  // "walking"), plus the reply to the robot's last walking line after the video ended (phase "arrival": the persona
+  // box opens only after that reply, so it comes before the choice). past = on earlier walks, current = on the walk
+  // to this stop. The Q&A after the persona line (phase "qa") is not an input.
+  function walkTurns(msgs, stop) {
+    const u = msgs.filter((m) => m.role === "user" && (m.phase === "pretour" || m.phase === "walking" || m.phase === "arrival"));
+    return { past: u.filter((m) => m.stop !== stop).map((m) => m.text), current: u.filter((m) => m.stop === stop).map((m) => m.text) };
+  }
+
   // ---------------------------------------------------------------- ML datapoint (research)
   // snapshot = the conversation at the moment of the choice (taken before the chosen line is added).
+  // Research mode: ask the predictor what it WOULD have chosen at this stop, from the visitor's turns so far.
+  // Logged only (saved with the stop as "predicted_label"); nothing on screen depends on it.
+  const PRED = {};
+  const LIVE_PREDICT = new URLSearchParams(location.search).get("predict") === "1";
+  function predictLive(name) {
+    const walk = walkTurns(S.messages, name);
+    PRED[name] = fetch("/predict_persona", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ walk }) }).then((r) => r.json())
+      .then((d) => { if (!d || !d.ok) return null;
+        logEv("predict", { stop: name, label: d.label, prob_B: d.prob_B, cold_start: !!d.cold_start, turns: walk.past.length + walk.current.length });
+        return d; })
+      .catch(() => null);
+  }
   async function savePersonaDatapoint(name, label, snapshot) {
+    const pred = PRED[name] ? await Promise.race([PRED[name], new Promise((r) => setTimeout(() => r(null), 5000))]) : null;
     const transcript = snapshot.map((m) => ({ role: m.role === "assistant" ? "robot" : "user", text: m.text }));
-    const visitor_turns = snapshot.filter((m) => m.role === "user").map((m) => m.text);   // = model input
+    const visitor_turns = snapshot.filter((m) => m.role === "user").map((m) => m.text);   // every visitor line before the choice
+    const walk_turns = walkTurns(snapshot, name);                                         // = model input (walking talk only)
     try {
       await fetch("/save_persona_datapoint", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
-          transcript, visitor_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
+          transcript, visitor_turns, walk_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
           interest: (S.ratings[name] || {}).interest, fatigue: (S.ratings[name] || {}).fatigue,
+          predicted_label: pred ? pred.label : null,
+          predicted: pred ? { prob_A: pred.prob_A, prob_B: pred.prob_B, confidence: pred.confidence, cold_start: !!pred.cold_start, model: pred.model || "", n_train: pred.n_train } : null,
         }),
       });
     } catch (e) { console.error("[save]", e); }
@@ -1100,20 +1725,148 @@
     els.deployBadge.style.display = "flex";
   }
 
+  // ---------------------------------------------------------------- bookmarks (admin)
+  // A list of every screen, opened with the Jump button next to Back / Skip, to go straight to one
+  // (for checking the UI). Screens before the tour are reached by pressing Skip as often as needed;
+  // a screen that lies behind the current one, or anything after the tour has ended, reloads the page
+  // with ?goto=<key> and goes there from the start (a new session). Stops are opened directly.
+  const BM = { busy: false, panel: null };
+  // 0 consent · 1 overview · 2 device check · 3 talk practice · 4 practice intro · 5 the tour itself
+  const navRank = () => introOpen() ? (IN.at() === 0 ? -3 : IN.at() === 1 ? -2 : -1) : consentOpen() ? 0 : !gateOpen() ? 5 : gateVis("gateOverview") ? 1 : gateVis("gateChill") ? 4
+    : gateVis("gateNotes") ? 4 : gateVis("gateStage2") ? 5 : gateVis("gatePractice") ? 3 : 2;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function skipUntil(ok) {
+    for (let i = 0; i < 24 && !ok(); i++) { await nextStep(); await pause(250); }
+    return ok();
+  }
+  function bmTargets() {
+    const intro = !!$("introGate") && !DEPLOY && new URLSearchParams(location.search).get("intro") !== "0";
+    const pre = [{ key: "study", label: "Study overview", rank: -3, on: intro },
+      { key: "pre1", label: "Pre-survey 1: About you", rank: -2, on: intro },
+      { key: "pre2", label: "Pre-survey 2: I see myself as…", rank: -1, on: intro },
+      { key: "consent", label: "Consent", rank: 0, on: !!$("consentGate") && !DEPLOY },
+      { key: "overview", label: "Overview", rank: 1, on: true },
+      { key: "check", label: "Device check", rank: 2, on: IS_M },
+      { key: "talk", label: "Talk-button practice", rank: 3, on: IS_M && INPUT_MODE === "voice" },
+      { key: "intro", label: "Practice intro card", rank: 4, on: S.practice.size > 0 }].filter((t) => t.on);
+    const firstMain = S.seq.findIndex((n) => !isPractice(n));
+    let no = 0;
+    const stops = S.seq.map((n, i) => ({ idx: i, name: (S.stops[n] || {}).name || n,
+      tag: isPractice(n) ? "P" : String(++no), card: i === firstMain && S.practice.size > 0 }));
+    const post = DEPLOY || !$("surveyGate") ? [] : Array.from($("surveyGate").querySelectorAll(".ps-part")).map((p, i) => (
+      { key: "survey" + (i + 1), label: "Post-survey " + (i + 1) + ": " + p.dataset.title, survey: i }));
+    post.push({ key: "thanks", label: "Thank-you screen", thanks: true });
+    return { pre, stops, post };
+  }
+  function bmFind(key) {
+    const T = bmTargets();
+    const m = /^(walk|box|card)(\d+)$/.exec(key || "");
+    if (m && T.stops[+m[2]]) return { key, kind: m[1], idx: +m[2] };
+    return T.pre.concat(T.post).find((t) => t.key === key) || null;
+  }
+  async function jumpTo(t) {
+    if (!t || BM.busy) return;
+    BM.busy = true; bmToggle(false);
+    const reload = () => { const p = new URLSearchParams(location.search); p.set("goto", t.key); location.search = "?" + p.toString(); };
+    const thanksOpen = $("thanksGate") && $("thanksGate").classList.contains("show");
+    const leaveCard = () => { if (gateOpen() && gateVis("gateStage2") && S2.cancel) S2.cancel(); };   // main-tour card open: close it first
+    // End the tour for a jump to the post-survey or the thank-you screen. Before the tour has started, its
+    // screens are closed directly and the tour is never started, so Mimi's welcome is not spoken.
+    const pastTour = async () => {
+      if (navRank() < 5 || !S.voice) {
+        ["introGate", "consentGate", "startGate", "rotateGate"].forEach((id) => { if ($(id)) $(id).classList.remove("show"); });
+        try { stopPractice(); } catch (e) {}
+        S._voiceStarted = true;
+      } else { leaveCard(); await settle(); }
+      endTour();
+    };
+    try {
+      dbg("jump -> " + t.key);
+      if (t.rank !== undefined) {                       // a screen before the tour
+        if (S.tourOver || navRank() > t.rank) { reload(); return; }
+        await skipUntil(() => navRank() >= t.rank);
+        return;
+      }
+      if (t.thanks) {
+        if (thanksOpen) return;
+        if (!S.tourOver) { await pastTour(); }
+        if ($("surveyGate")) $("surveyGate").classList.remove("show");
+        showThanks(false);
+        return;
+      }
+      if (t.survey !== undefined) {
+        if (thanksOpen) { reload(); return; }
+        if (!surveyOpen()) { await pastTour(); }
+        if (PS.show) PS.show(t.survey);
+        return;
+      }
+      // a stop: its walk, its persona box, or the main-tour card shown before the first main stop
+      if (S.tourOver) { reload(); return; }
+      if (!(await skipUntil(() => navRank() === 5))) return;
+      leaveCard();
+      for (let i = 0; i < 30 && !S.voice; i++) await pause(100);   // the tour has just started
+      for (let i = 0; i < 40 && (S._navBusy || S.busyAB && !boxOpen()); i++) await pause(100);
+      await settle();
+      if (t.kind === "box") { if (!isPractice(S.seq[t.idx])) S._stage2Seen = true; goBox(t.idx); }
+      else if (t.kind === "walk" && t.idx === 0) await goStart();   // the first walk begins with the welcome
+      else { S._stage2Seen = t.kind === "card" ? false : S._stage2Seen || !isPractice(S.seq[t.idx]) && t.idx !== S.seq.findIndex((n) => !isPractice(n)); goWalk(t.idx); }
+    } finally { BM.busy = false; }
+  }
+  function bmToggle(open) {
+    let p = BM.panel;
+    if (!p) {
+      p = BM.panel = document.createElement("div"); p.id = "bmPanel";
+      document.body.appendChild(p);
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") bmToggle(false); });
+      document.addEventListener("pointerdown", (e) => { if (p.classList.contains("show") && !p.contains(e.target) && e.target.id !== "bmBtn") bmToggle(false); });
+    }
+    const on = open === undefined ? !p.classList.contains("show") : open;
+    p.classList.toggle("show", on);
+    if ($("bmBtn")) $("bmBtn").setAttribute("aria-expanded", on ? "true" : "false");
+    if (!on) return;
+    const T = bmTargets();
+    p.textContent = "";
+    const head = (txt) => { const h = document.createElement("div"); h.className = "bm-h"; h.textContent = txt; p.appendChild(h); };
+    const item = (label, t, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = cls || "bm-i"; b.textContent = label;
+      b.onclick = () => jumpTo(t); return b; };
+    head("Before the tour");
+    T.pre.forEach((t) => p.appendChild(item(t.label, t)));
+    head("Tour");
+    T.stops.forEach((s) => {
+      if (s.card) p.appendChild(item("Main-tour card", { key: "card" + s.idx, kind: "card", idx: s.idx }));
+      const row = document.createElement("div"); row.className = "bm-row";
+      const tag = document.createElement("span"); tag.className = "bm-tag"; tag.textContent = s.tag;
+      const nm = document.createElement("span"); nm.className = "bm-nm"; nm.textContent = s.name;
+      row.append(tag, nm, item("Walk", { key: "walk" + s.idx, kind: "walk", idx: s.idx }, "bm-s"),
+        item("Persona", { key: "box" + s.idx, kind: "box", idx: s.idx }, "bm-s"));
+      p.appendChild(row);
+    });
+    head("After the tour");
+    T.post.forEach((t) => p.appendChild(item(t.label, t)));
+  }
+
   // ---------------------------------------------------------------- init
   (async function init() {
-    // Skip (admin): one fixed button in the top-right corner, there from the first screen to the last.
-    // ?skip=0 hides it.
-    if (els.skip) {
+    // Jump / Back / Skip (admin mode only): fixed buttons in the top-right corner, there from the first screen
+    // to the last. ?skip=0 hides them in admin mode too.
+    if (els.skip && !ADMIN) {
+      const wrap = els.skip.parentElement;
+      (wrap && wrap.children.length === 1 ? wrap : els.skip).style.setProperty("display", "none", "important");
+    }
+    if (els.skip && ADMIN) {
       const nav = document.createElement("div"); nav.id = "adminNav";
       const back = document.createElement("button");
       back.id = "backBtn"; back.type = "button"; back.className = "btn ghost"; back.textContent = "⏮ Back";
       back.addEventListener("click", prevStep);
-      nav.appendChild(back); nav.appendChild(els.skip);
+      const bm = document.createElement("button");
+      bm.id = "bmBtn"; bm.type = "button"; bm.className = "btn ghost"; bm.textContent = "☰ Jump";
+      bm.setAttribute("aria-haspopup", "true"); bm.setAttribute("aria-expanded", "false");
+      bm.addEventListener("click", () => bmToggle());
+      nav.appendChild(bm); nav.appendChild(back); nav.appendChild(els.skip);
       document.body.appendChild(nav);
       if (new URLSearchParams(location.search).get("skip") === "0") nav.style.display = "none";
     }
-    {  // debug copy button — always available so the tester can share the session log
+    if (ADMIN) {  // debug copy button (admin mode only), so the tester can share the session log
       const btn = document.createElement("button");
       btn.id = "debugBtn";
       btn.textContent = "📋 Copy debug log";
@@ -1159,6 +1912,8 @@
       // the practice round exists only in research mode (deploy has no choice to practice)
       S.practice = new Set(DEPLOY ? [] : (d.practice || []));
       S.farewell = d.farewell_video || null;
+      S.robotFacts = d.robot_facts || [];
+      S.clips = d.clips || {};
     } catch (e) { console.error("[tour_content]", e); }
 
     // preview the first stop (not played until the visitor agrees)
@@ -1170,18 +1925,123 @@
     }
     // Desktop: auto-start the voice (Mimi greets and offers the tour).
     // Phones: first pass the start gate (mic allowed + landscape), then start on that tap.
-    consentGate(() => showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); }));
+    {  // ?goto=<key>: a bookmark that needed a reload; go there once the first screen is up
+      const q = new URLSearchParams(location.search), key = q.get("goto");
+      if (key) {
+        q.delete("goto");
+        try { history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q.toString() : "")); } catch (e) {}
+        setTimeout(() => jumpTo(bmFind(key)), 600);
+      }
+    }
+    introGate(() => consentGate(() => showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); })));
   })();
 
-  // ---------------------------------------------------------------- consent (before the first screen)
+  // ---------------------------------------------------------------- study overview + pre-survey (first screens)
+  // Research mode only. Screen 1 lists the five steps of the study. Then the pre-survey in two parts:
+  // about you (name, email, age, gender, robot experience, familiarity with the place, guide preference)
+  // and the ten TIPI items. Every question is required (admin Skip passes without answers).
+  // Saved on each part (/save_pre_survey). ?intro=0 skips both screens (testing).
+  const introOpen = () => { const g = $("introGate"); return !!(g && g.classList.contains("show")); };
+  const IN = { skip: null, back: null, at: () => 0, reopen: null, resume: null };   // what the admin Skip / Back buttons do while these screens are open
+  function introGate(next) {
+    const g = $("introGate");
+    if (!g || DEPLOY || new URLSearchParams(location.search).get("intro") === "0") { next(); return; }
+    const cards = ["inOverview", "inPre1", "inPre2"];
+    let at = 0;
+    const show = (i) => { at = i; cards.forEach((c, j) => { $(c).style.display = j === i ? "" : "none"; }); g.scrollTop = 0; };
+    if (realTotal()) $("inTourD").textContent = "Visit " + realTotal() + " stops with the robot";
+    $("pqName").value = (window.APP && window.APP.rater) || "";   // already given on the start page; can be corrected here
+    const vals = {};
+    g.querySelectorAll("[data-kind]").forEach((q) => {
+      const key = q.dataset.key, kind = q.dataset.kind;
+      const pick = (box, b, v) => {
+        vals[key] = v; q.classList.remove("miss");
+        box.querySelectorAll("button").forEach((x) => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-checked", String(on)); });
+      };
+      if (kind === "scale") {
+        const box = q.querySelector(".pq-scale");
+        for (let v = 1; v <= 7; v++) {
+          const b = document.createElement("button"); b.type = "button"; b.textContent = String(v);
+          b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false");
+          b.onclick = () => pick(box, b, v); box.appendChild(b);
+        }
+      } else if (kind === "choice") {
+        const box = q.querySelector(".pq-opts");
+        box.querySelectorAll("button").forEach((b) => { b.setAttribute("role", "radio"); b.setAttribute("aria-checked", "false"); b.onclick = () => pick(box, b, b.dataset.v); });
+      } else q.querySelector("input").addEventListener("input", () => q.classList.remove("miss"));
+    });
+    const read = (q) => {
+      const kind = q.dataset.kind;
+      if (kind === "scale" || kind === "choice") return vals[q.dataset.key];
+      const v = q.querySelector("input").value.trim();
+      if (kind === "email") return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : "";
+      if (kind === "age") { const n = parseInt(v, 10); return n >= 1 && n <= 120 ? n : ""; }
+      return v;
+    };
+    // true when every question of the card is answered; otherwise marks the open ones and says why
+    const check = (cardId, errId) => {
+      const qs = Array.from($(cardId).querySelectorAll("[data-kind]"));
+      const open = qs.filter((q) => { const bad = read(q) === undefined || read(q) === ""; q.classList.toggle("miss", bad); return bad; });
+      const ageQ = $(cardId).querySelector('[data-key="age"]'), age = ageQ ? read(ageQ) : null;
+      let msg = "";
+      if (open.length) { msg = "Please answer every question."; open[0].scrollIntoView({ block: "center", behavior: "smooth" }); }
+      else if (typeof age === "number" && age < 18) { msg = "You must be 18 or older to take part in this study."; }
+      $(errId).textContent = msg;
+      return !msg;
+    };
+    const answers = () => {
+      const a = {}, tipi = [];
+      g.querySelectorAll("[data-kind]").forEach((q) => {
+        const v = read(q), m = /^tipi_(\d+)$/.exec(q.dataset.key);
+        if (m) tipi[+m[1] - 1] = v === undefined ? null : v; else a[q.dataset.key] = v === undefined || v === "" ? null : v;
+      });
+      a.tipi = tipi;
+      return a;
+    };
+    let queue = Promise.resolve();
+    const save = (completed) => (queue = queue.catch(() => {}).then(() => fetch("/save_pre_survey", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "research", episode_id: SESSION_ID, user_name: window.APP.rater, completed, answers: answers() }),
+    }).then((x) => x.json()).then((r) => { if (!r || !r.ok) throw new Error((r && r.error) || "save failed"); })));
+    let busy = false;
+    const finish = async (force) => {
+      if (busy) return;
+      busy = true; $("in2Go").disabled = true; $("in2Err").textContent = "";
+      try {
+        await save(!force);
+        S.fullName = read($("inPre1").querySelector('[data-key="full_name"]')) || "";
+        g.classList.remove("show");
+        dbg("pre-survey " + (force ? "skipped (admin)" : "saved"));
+        const cb = IN.resume || next; IN.resume = null;   // came back here from the consent form: return to it
+        cb();
+      } catch (e) {
+        console.error("[pre-survey]", e);
+        $("in2Err").textContent = "Could not save your answers. Please try again.";
+      } finally { busy = false; $("in2Go").disabled = false; }
+    };
+    $("inGo").onclick = () => show(1);
+    $("in1Back").onclick = () => show(0);
+    $("in1Go").onclick = () => { if (check("inPre1", "in1Err")) { save(false).catch((e) => console.error("[pre-survey]", e)); show(2); } };
+    $("in2Back").onclick = () => show(1);
+    $("in2Go").onclick = () => { if (check("inPre2", "in2Err")) finish(false); };
+    IN.skip = () => { if (at < 2) show(at + 1); else finish(true); };
+    IN.back = () => { if (at > 0) show(at - 1); };
+    IN.at = () => at;
+    IN.reopen = (then) => { IN.resume = then; show(2); g.classList.add("show"); };   // Back on the first consent screen
+    show(0);
+    g.classList.add("show");
+    dbg("study overview shown");
+  }
+
+  // ---------------------------------------------------------------- consent (after the pre-survey)
   // Research mode only. Key information -> full form (read to the end) -> signature drawn with mouse or finger.
   // The name is the rater name, the date is today's (mm/dd/yyyy, kept current while the screen is open).
   // The server writes them onto the form's last page (/save_consent). ?consent=0 skips it (testing).
   const consentOpen = () => { const g = $("consentGate"); return !!(g && g.classList.contains("show")); };
-  const CN = { skip: null, back: null };   // what the admin Skip / Back buttons do while consent is open
+  const CN = { skip: null, back: null, reopen: null };   // what the admin Skip / Back buttons do while consent is open
   function consentGate(next) {
     const g = $("consentGate");
-    const name = (window.APP && window.APP.rater) || "";
+    const name = S.fullName || (window.APP && window.APP.rater) || "";   // the full name confirmed in the pre-survey, else the start-page name
     // Shown on every page load, also after a reload of a signed session (each load is a new session id).
     if (!g || DEPLOY || new URLSearchParams(location.search).get("consent") === "0") { next(); return; }
 
@@ -1269,7 +2129,12 @@
         btn.textContent = "I agree and sign"; btn.disabled = count() < 8;
       }
     };
-    $("cnDoneGo").onclick = () => { g.classList.remove("show"); next(); };
+    // Back on the session card (admin) opens the consent screens again; leaving them a second time only closes
+    // them, because everything after consent is already set up.
+    let reDone = null;
+    const leave = () => { g.classList.remove("show"); if (reDone) { const f = reDone; reDone = null; f(); } else next(); };
+    CN.reopen = (then) => { reDone = then; g.classList.add("show"); };
+    $("cnDoneGo").onclick = leave;
 
     // Admin Skip / Back: one consent screen at a time. Skip on the sign screen leaves consent unsigned (testing).
     const cur_ = () => cards.find((c) => $(c).style.display !== "none");
@@ -1278,17 +2143,267 @@
       if (c === "cnKey") { show("cnFull"); readCheck(); }
       else if (c === "cnFull") show("cnSign");
       else if (c === "cnDone") $("cnDoneGo").click();
-      else { dbg("skip: consent left unsigned"); clearInterval(dateTimer); g.classList.remove("show"); next(); }
+      else { dbg("skip: consent left unsigned"); clearInterval(dateTimer); leave(); }
     };
     CN.back = () => {
       const c = cur_();
-      if (c === "cnFull") show("cnKey");
+      if (c === "cnKey" && IN.reopen) { g.classList.remove("show"); IN.reopen(() => g.classList.add("show")); }   // back to the pre-survey
+      else if (c === "cnFull") show("cnKey");
       else if (c === "cnSign" || c === "cnDeclined") show(c === "cnSign" ? "cnFull" : "cnSign");
       else if (c === "cnDone") show("cnSign");
     };
 
     show("cnKey");
     g.classList.add("show");
+  }
+
+  // ---------------------------------------------------------------- post-survey (after End Tour)
+  // Research mode only. Four parts, one screen each: the tour, small talk, robot personas, improvement.
+  // The persona part shows the participant's own choices (stop by stop, and the totals); the question
+  // about the preferred persona is worded from them, and the question about switching is shown only if
+  // the choice changed at least once. Every answer is optional. Saved on each Next and on Submit
+  // (/save_post_survey). ?survey=0 skips it (testing).
+  const surveyOpen = () => { const g = $("surveyGate"); return !!(g && g.classList.contains("show")); };
+  const PS = { skip: null, back: null, show: null };   // what the admin Skip / Back buttons do while the survey is open
+  // Voice answers of the post-survey. Each question gets Record / Stop, a player and "Type instead".
+  // The microphone is captured as PCM, resampled to 16 kHz mono and uploaded as a WAV file
+  // (/save_survey_audio); the server stores the file and has it transcribed. Without a microphone
+  // API (old browser, page not on https) the questions keep their text boxes only.
+  function surveyRecorder(g, allQ) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const none = { stop: () => Promise.resolve(), settle: () => Promise.resolve(), close: () => {} };
+    if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { if ($("psHint")) $("psHint").style.display = "none"; return none; }
+    const MAX_S = 300;   // a recording stops by itself after 5 minutes
+    let stream = null, ctx = null, cur = null;   // cur: the recording in progress
+    const mmss = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+    const wavBlob = (pcm, rate) => {
+      const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+      const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+      str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+      v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) { const x = Math.max(-1, Math.min(1, pcm[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7FFF, true); }
+      return new Blob([v], { type: "audio/wav" });
+    };
+    const to16k = async (pcm, rate) => {
+      if (rate === 16000) return pcm;
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const off = new OAC(1, Math.ceil(pcm.length * 16000 / rate), 16000);
+      const buf = off.createBuffer(1, pcm.length, rate); buf.getChannelData(0).set(pcm);
+      const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+      return (await off.startRendering()).getChannelData(0);
+    };
+    const upload = (q) => {
+      const r = q._rec;
+      const fd = new FormData();
+      fd.append("mode", "research"); fd.append("episode_id", SESSION_ID); fd.append("user_name", window.APP.rater || "");
+      fd.append("key", q.dataset.key); fd.append("seconds", r.seconds.toFixed(2)); fd.append("file", r.blob, q.dataset.key + ".wav");
+      r.state = "uploading"; paint(q);
+      r.job = fetch("/save_survey_audio", { method: "POST", body: fd }).then((x) => x.json())
+        .then((res) => { if (!res || !res.ok) throw new Error((res && res.error) || "upload failed"); r.state = "saved"; })
+        .catch((e) => { console.error("[survey audio]", e); r.state = "failed"; })
+        .then(() => paint(q));
+      return r.job;
+    };
+    const paint = (q) => {
+      const r = q._rec, btn = q.querySelector(".ps-recbtn"), st = q.querySelector(".ps-recst");
+      const on = cur && cur.q === q;
+      btn.classList.toggle("on", !!on);
+      btn.dataset.mode = on ? "rec" : r.blob ? "redo" : "idle";   // the icon and colour come from the mode (style.css)
+      btn.textContent = on ? "Stop" : r.blob ? "Record again" : "Record answer";
+      q.querySelector(".ps-lvl").hidden = !on;
+      btn.disabled = r.state === "busy";
+      st.classList.toggle("ok", !on && r.state === "saved");
+      st.classList.toggle("err", r.state === "failed" || r.state === "nomic" || r.state === "short" || r.state === "silent" || !!(on && !cur.live && performance.now() - cur.t0 > 2500));
+      st.textContent = on && !cur.live && performance.now() - cur.t0 > 2500 ? "No sound from the microphone yet. Keep speaking, or check the microphone."
+        : on ? "Recording " + mmss((performance.now() - cur.t0) / 1000)
+        : r.state === "silent" ? "No sound was recorded. Check the microphone and record again, or type instead."
+        : r.state === "busy" ? "Saving…" : r.state === "uploading" ? "Saving… " + mmss(r.seconds)
+        : r.state === "saved" ? "✓ Saved"
+        : r.state === "failed" ? "Not saved yet. It will be sent again when you continue."
+        : r.state === "short" ? "That was too short. Please record again."
+        : r.state === "nomic" ? "The microphone is not available. You can type your answer instead." : "";
+    };
+    const stop = async () => {
+      if (!cur) return;
+      const c = cur, q = c.q, r = q._rec; cur = null;
+      clearInterval(c.tick);
+      try { c.node.disconnect(); c.src.disconnect(); c.mute.disconnect(); } catch (e) {}
+      c.node.onaudioprocess = null;
+      const n = c.chunks.reduce((a, b) => a + b.length, 0);
+      if (n < ctx.sampleRate * 0.5) { r.state = r.blob ? "saved" : "short"; paint(q); return; }
+      let pcm = new Float32Array(n); let o = 0; c.chunks.forEach((b) => { pcm.set(b, o); o += b.length; });
+      // Some microphones (driver noise gates) send pure zeros until they hear a voice: a recording that is
+      // all silence is not saved as an answer, and silence at both ends is cut.
+      let a = 0, z = n, peak = 0;
+      for (let i = 0; i < n; i++) { const v = Math.abs(pcm[i]); if (v > peak) peak = v; }
+      dbg("survey recording: " + (n / ctx.sampleRate).toFixed(1) + " s, peak " + peak.toFixed(3));
+      if (peak < 0.003) { r.state = r.blob ? "saved" : "silent"; if (!r.blob) q.classList.add("typing"); paint(q); return; }
+      while (a < n && pcm[a] === 0) a++;
+      while (z > a && pcm[z - 1] === 0) z--;
+      pcm = pcm.subarray(Math.max(0, a - 1600), Math.min(n, z + 1600));
+      r.state = "busy"; paint(q);
+      let out = pcm, rate = ctx.sampleRate;
+      try { out = await to16k(pcm, rate); rate = 16000; } catch (e) { console.warn("[survey audio] kept at " + rate + " Hz", e); }
+      r.blob = wavBlob(out, rate); r.seconds = out.length / rate;
+      const player = q.querySelector(".ps-play");
+      if (player.src) URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(r.blob); player.hidden = false;
+      await upload(q);
+    };
+    const start = async (q) => {
+      await stop();
+      const r = q._rec;
+      try {
+        if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true } });   // nothing plays while recording; the raw voice is what gets transcribed
+        if (!ctx) ctx = new AC();
+        if (ctx.state === "suspended") await ctx.resume();
+      } catch (e) {
+        console.error("[survey audio] microphone", e);
+        r.state = "nomic"; q.classList.add("typing"); paint(q); return;
+      }
+      g.querySelectorAll("audio.ps-play").forEach((a) => a.pause());
+      try { const t = stream.getAudioTracks()[0]; dbg("survey mic: " + t.label + " muted=" + t.muted + " state=" + t.readyState + " " + JSON.stringify(t.getSettings())); } catch (e) {}
+      const c = { q, chunks: [], t0: performance.now(), src: ctx.createMediaStreamSource(stream),
+        node: ctx.createScriptProcessor(4096, 1, 1), mute: ctx.createGain() };
+      c.mute.gain.value = 0;   // the node only runs when connected to the output; nothing is played back
+      // Everything is kept from the first sample; the bar next to the button shows the input level,
+      // so the participant can see that the microphone hears them.
+      const bar = q.querySelector(".ps-lvl i");
+      c.node.onaudioprocess = (e) => {
+        const d = e.inputBuffer.getChannelData(0);
+        let sum = 0;
+        for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+        const rms = Math.sqrt(sum / d.length);
+        if (rms > 0) c.live = true;
+        bar.style.width = Math.min(100, Math.round(Math.sqrt(rms) * 220)) + "%";
+        c.chunks.push(new Float32Array(d));
+      };
+      c.src.connect(c.node); c.node.connect(c.mute); c.mute.connect(ctx.destination);
+      c.tick = setInterval(() => { if ((performance.now() - c.t0) / 1000 >= MAX_S) stop(); else paint(q); }, 500);
+      cur = c; r.state = "rec"; paint(q);
+    };
+    allQ.forEach((q) => {
+      const ta = q.querySelector("textarea");
+      q._rec = { state: "", blob: null, seconds: 0, job: null };
+      const row = document.createElement("div"); row.className = "ps-rec";
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "ps-recbtn";
+      const st = document.createElement("span"); st.className = "ps-recst"; st.setAttribute("role", "status");
+      const player = document.createElement("audio"); player.className = "ps-play"; player.controls = true; player.hidden = true;
+      const type = document.createElement("button"); type.type = "button"; type.className = "ps-type"; type.textContent = "Type instead";
+      const lvl = document.createElement("span"); lvl.className = "ps-lvl"; lvl.hidden = true; lvl.title = "Microphone level"; lvl.appendChild(document.createElement("i"));
+      row.append(btn, lvl, st, player, type);
+      q.insertBefore(row, ta); q.classList.add("voice");
+      btn.onclick = () => { if (cur && cur.q === q) stop(); else start(q); };
+      type.onclick = () => { const t = q.classList.toggle("typing"); type.textContent = t ? "Hide typing" : "Type instead"; type.classList.toggle("open", t); if (t) ta.focus(); };
+      paint(q);
+    });
+    return {
+      stop,   // ends the recording in progress and uploads it
+      // every recording is on the server (failed uploads are sent once more); rejects if one still is not
+      settle: async () => {
+        await stop();
+        await Promise.all(allQ.map((q) => q._rec.job));
+        const again = allQ.filter((q) => q._rec.state === "failed");
+        await Promise.all(again.map(upload));
+        if (allQ.some((q) => q._rec.state === "failed")) throw new Error("a recording could not be saved");
+      },
+      close: () => { try { if (stream) stream.getTracks().forEach((t) => t.stop()); if (ctx) ctx.close(); } catch (e) {} },
+    };
+  }
+  function postSurvey(next, notice) {
+    const g = $("surveyGate");
+    if (!g || DEPLOY || new URLSearchParams(location.search).get("survey") === "0") { next(false); return; }
+    // typing is easier upright: phones may turn back to portrait here
+    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+
+    const rows = S.seq.filter((n) => !isPractice(n)).map((n, i) => (
+      { stop_id: i + 1, stop_name: n, name: S.stops[n].name, label: S.choices[n] || null }));
+    const picked = rows.filter((r) => r.label);
+    const nA = picked.filter((r) => r.label === "A").length, nB = picked.length - nA;
+    const switched = picked.some((r, i) => i > 0 && r.label !== picked[i - 1].label);
+
+    $("psNote").textContent = notice || "";   // set when a limit ended the session early
+    ["startGate", "rotateGate"].forEach((id) => { if ($(id)) $(id).classList.remove("show"); });   // a card may be open when a limit hits
+    const log = $("psLog"); log.textContent = "";
+    rows.forEach((r) => {
+      const li = document.createElement("li");
+      const no = document.createElement("span"); no.className = "ps-no"; no.textContent = r.stop_id;
+      const nm = document.createElement("span"); nm.className = "ps-name";
+      const pl = document.createElement("span"); pl.className = "place"; pl.textContent = r.name; nm.appendChild(pl);
+      const b = document.createElement("i");
+      b.className = "ps-badge" + (shownAs(r.label) === "B" ? " b" : r.label ? "" : " none"); b.textContent = r.label ? shownAs(r.label) : "–";
+      li.append(no, nm, b); log.appendChild(li);
+    });
+    const st = (k) => k + (k === 1 ? " stop" : " stops");
+    // On the screen the letters are the ones the participant saw (AB_SWAP): sA / sB count by shown letter.
+    const sA = AB_SWAP ? nB : nA, sB = AB_SWAP ? nA : nB;
+    $("psTally").textContent = "Persona A: " + st(sA) + " · Persona B: " + st(sB);
+
+    const top = sA >= sB ? "A" : "B", k = Math.max(nA, nB);
+    let q6 = "What made you prefer the persona you chose most often?";   // no choice on record
+    if (picked.length && nA === nB) q6 = "You chose persona A and persona B equally often. What made you choose each one?";
+    else if (picked.length && Math.min(nA, nB) === 0) q6 = "You chose persona " + top + (picked.length === rows.length ? " at every stop"
+      : picked.length === 1 ? " at the stop you visited" : " at all " + picked.length + " stops you visited") + ". What made you prefer it?";   // fewer stops: the tour ended early
+    else if (picked.length) q6 = "You chose persona " + top + " at " + k + " of " + picked.length + " stops. What made you prefer it?";
+    $("psQ6").textContent = q6;
+    $("psQ7wrap").style.display = switched ? "" : "none";
+
+    const parts = Array.from(g.querySelectorAll(".ps-part"));
+    const allQ = Array.from(g.querySelectorAll(".ps-q"));
+    allQ.filter((q) => q.style.display !== "none").forEach((q, i) => { q.querySelector(".ps-n").textContent = (i + 1) + "."; });
+    const rec = surveyRecorder(g, allQ);
+    let at = 0, busy = false;
+    const show = (i) => {
+      at = i;
+      parts.forEach((p, j) => p.classList.toggle("on", j === i));
+      $("psStep").textContent = "Part " + (i + 1) + " of " + parts.length;
+      $("psTitle").textContent = parts[i].dataset.title;
+      $("psBack").style.display = i === 0 ? "none" : "";
+      $("psGo").textContent = i === parts.length - 1 ? "Submit" : "Next";
+      $("psNote").style.display = i === 0 && notice ? "" : "none";
+      $("psErr").textContent = ""; g.scrollTop = 0;
+    };
+    let queue = Promise.resolve();   // saves go out one after another, so a later one never lands first
+    const save = (completed) => (queue = queue.catch(() => {}).then(() => post(completed)));
+    const post = (completed) => fetch("/save_post_survey", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "research", episode_id: SESSION_ID, user_name: window.APP.rater, modality: INPUT_MODE,
+        completed, part: at + 1, count_A: nA, count_B: nB, switched, ended_early: !!notice,
+        choices: rows.map((r) => ({ stop_id: r.stop_id, stop_name: r.stop_name, label: r.label })),
+        answers: allQ.map((q) => ({ key: q.dataset.key, shown: q.style.display !== "none",
+          question: q.querySelector(".ps-qt").textContent, answer: q.querySelector("textarea").value.trim(),
+          has_audio: !!(q._rec && q._rec.blob) })),
+      }),
+    }).then((x) => x.json()).then((r) => { if (!r || !r.ok) throw new Error((r && r.error) || "save failed"); });
+    const go = async () => {
+      if (busy) return;
+      if (at < parts.length - 1) {   // keep what is answered so far, then the next part
+        rec.stop().then(() => save(false)).catch((e) => console.error("[survey]", e));
+        show(at + 1); return;
+      }
+      busy = true; $("psGo").disabled = true; $("psGo").textContent = "Saving…"; $("psErr").textContent = "";
+      try {
+        await rec.settle();
+        await save(true);
+        dbg("post-survey saved");
+        rec.close();
+        g.classList.remove("show"); next(true);
+      } catch (e) {
+        console.error("[survey]", e);
+        $("psErr").textContent = "Could not save your answers. Please try again.";
+        $("psGo").textContent = "Submit";
+      } finally { busy = false; $("psGo").disabled = false; }
+    };
+    const back = () => { if (!busy && at > 0) { rec.stop(); show(at - 1); } };
+    $("psGo").onclick = go; $("psBack").onclick = back;
+    PS.skip = go; PS.back = back;
+    PS.show = (i) => { if (!busy) { rec.stop(); show(Math.max(0, Math.min(i, parts.length - 1))); } };   // bookmarks
+
+    show(0);
+    g.classList.add("show");
+    dbg("post-survey shown (A " + nA + ", B " + nB + ", switched " + switched + ")");
   }
 
   // ---------------------------------------------------------------- overview (first screen)
@@ -1306,7 +2421,7 @@
     if (S2.pending) return S2.pending;
     const g = $("startGate"), card = $("gateStage2");
     S2.pending = new Promise((resolve) => {
-      ["gateOverview", "gateCheck", "gatePractice", "gateChill"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
+      ["gateOverview", "gateCheck", "gatePractice", "gateChill", "gateNotes"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
       card.style.display = ""; card.scrollTop = 0;
       g.classList.add("show");
       dbg("stage 2 card shown");
@@ -1332,13 +2447,38 @@
     ["gateOverview", "gateCheck", "gatePractice"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
     card.style.display = ""; card.scrollTop = 0;
     g.classList.add("show");
-    $("chillGo").onclick = () => { card.style.display = "none"; dbg("practice intro passed"); go(); };
+    // After the practice intro card comes "Before we start" (#gateNotes): how to take the conversation, and the
+    // time limit of the session (the number is SESSION_MS, so the card cannot disagree with the timer).
+    const notes = $("gateNotes");
+    if ($("ntLimit")) $("ntLimit").textContent = String(Math.round(SESSION_MS / 60000));
+    $("chillGo").onclick = () => {
+      card.style.display = "none"; dbg("practice intro passed");
+      if (!notes) { go(); return; }
+      notes.style.display = ""; notes.scrollTop = 0; dbg("before-we-start card shown");
+    };
+    if (notes) { notes.style.display = "none"; $("ntGo").onclick = () => { notes.style.display = "none"; dbg("before-we-start card passed"); go(); }; }
   }
   function showOverview(next) {
     const g = $("startGate"), card = $("gateOverview");
     if (!g || !card || !S.seq.length || new URLSearchParams(location.search).get("overview") === "0") { next(); return; }
     $("ovCount").textContent = "· " + realTotal() + " stops";
     $("s2Count").textContent = realTotal() + " stops";
+    // Pictures of the stops (static/thumbs/<video id>.jpg, the last frame of each walk video): the practice spot
+    // on the practice card, every main-tour stop on the Stage 2 card. A missing picture just leaves its name.
+    const fig = (n, label) => {
+      const f = document.createElement("figure");
+      const img = document.createElement("img"); img.alt = S.stops[n].name; img.loading = "lazy";
+      img.src = "/static/thumbs/" + vidOf(n) + ".jpg"; img.onerror = () => { img.style.display = "none"; };
+      const c = document.createElement("figcaption");
+      const b = document.createElement("b"); b.textContent = label;
+      const p = document.createElement("span"); p.className = "place"; p.textContent = S.stops[n].name;
+      c.appendChild(b); c.appendChild(p); f.appendChild(img); f.appendChild(c); return f;
+    };
+    if ($("ovTour") && !$("ovTour").children.length) S.seq.filter((n) => !isPractice(n)).forEach((n) => $("ovTour").appendChild(fig(n, String(realNo(n)))));
+    if ($("chillThumb") && !$("chillThumb").children.length) S.seq.filter(isPractice).slice(0, 1).forEach((n) => {
+      $("chillThumb").appendChild(fig(n, "Practice"));
+      if ($("chillNote")) $("chillNote").innerHTML = "The practice at " + placeTag(n) + " goes in this order.";
+    });
     if (INPUT_MODE !== "voice" || !IS_M) $("ovMic").style.display = "none";   // no talk-button practice there
     else $("chillStep").textContent = "Practice 2 of 2";            // 1 of 2 is the talk-button practice
     if (!S.practice.size) $("ovSec1").style.display = "none";                  // deploy mode: no practice session

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
-<body>
+<body{% if start %} class="start-page"{% endif %}>
   <script>
     // Video-only layout flag ("m"), set before first paint. Used on ALL devices (phone and
     // desktop share the same full-screen video UI, start gate and push-to-talk button).
@@ -37,17 +37,29 @@
 
   <main class="container">
     {% if start %}
-      <section class="right">
-        <div class="panel-title">CODA Building Tour</div>
-        <div class="start-hint">Enter your name or participant ID to begin.</div>
-        <form method="GET" action="{{ url_for('index') }}" class="options">
-          <div class="option-card">
-            <div class="option-text">
-              <input name="rater" type="text" placeholder="e.g., alice" required />
+      <!-- Start page: picture of the building and the robot, the tour's name, and the name field. -->
+      <section class="start">
+        <img class="start-img" src="{{ url_for('static', filename='start_hero.jpg') }}" alt="A tour-guide robot in front of the CODA building" />
+        <div class="start-body">
+          <span class="stage-chip practice">Georgia Tech · CODA building</span>
+          <h1 class="start-title">6th Floor Tour with Mimi</h1>
+          <p class="start-sub">A video tour of the 6th floor with Mimi, a tour-guide robot.</p>
+          <form method="GET" action="{{ url_for('index') }}" class="start-form">
+            <label for="startName">Your name</label>
+            <div class="start-row">
+              <input id="startName" name="rater" type="text" placeholder="e.g., Sean Kim" autocomplete="name" required autofocus />
+              <button type="submit">Start</button>
             </div>
-            <button class="btn primary" type="submit">Start</button>
-          </div>
-        </form>
+          </form>
+          <script>
+            // The options of this page's URL (?admin=1, ?input=text, ?ptt=, ?debug, ?mobile=, ?mode=) are carried over to the tour page.
+            new URLSearchParams(location.search).forEach(function (v, k) {
+              if (["admin", "input", "ptt", "debug", "mobile", "mode", "clip", "swap"].indexOf(k) < 0) return;
+              var h = document.createElement("input"); h.type = "hidden"; h.name = k; h.value = v;
+              document.querySelector(".start-form").appendChild(h);
+            });
+          </script>
+        </div>
       </section>
     {% else %}
       <section class="left">
@@ -100,9 +112,11 @@
           </table>
           <!-- Two ratings asked at every stop BEFORE the persona box (interest in the spot, tiredness). Scale buttons are built in app.js. -->
           <div id="stopSurvey">
+            <!-- Above both questions (its own row), so the two scales stay level when they sit side by side. -->
+            <div class="sv-lead" id="svLead"></div>
             <div class="sv-q" data-key="interest">
-              <div class="sv-text">How interested are you in this spot?</div>
-              <div class="sv-scale" role="radiogroup" aria-label="Interest in this spot, 1 to 7"></div>
+              <div class="sv-text">How interested are you in this place?</div>
+              <div class="sv-scale" role="radiogroup" aria-label="Interest in this place, 1 to 7"></div>
               <div class="sv-ends"><span>Not at all</span><span>Very interested</span></div>
             </div>
             <div class="sv-q" data-key="fatigue">
@@ -123,7 +137,73 @@
   </main>
 
   {% if not start %}
-  <!-- Consent (research mode, before anything else): key information -> full form -> signature.
+  <!-- Study overview and pre-survey (research mode, the first screens). app.js runs them and saves the
+       answers (/save_pre_survey). ?intro=0 skips both (testing). -->
+  <div id="introGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="inTitle">
+    <div class="gate-card in" id="inOverview">
+      <div class="gate-title" id="inTitle">How this study works</div>
+      <div class="cn-sub">Five steps, in this order. About 45 minutes in total.</div>
+      <ol class="st-flow">
+        <li><span class="st-n">1</span><b>Pre-survey</b><span class="st-d">A few questions about you</span><span class="st-t">3 min</span></li>
+        <li><span class="st-n">2</span><b>Consent form</b><span class="st-d">Read and sign</span><span class="st-t">4 min</span></li>
+        <li><span class="st-n">3</span><b>Practice session</b><span class="st-d">Try the robot and its two personas</span><span class="st-t">3 min</span></li>
+        <li><span class="st-n">4</span><b>Main tour</b><span class="st-d" id="inTourD">Visit the stops with the robot</span><span class="st-t">20 min</span></li>
+        <li><span class="st-n">5</span><b>Post-survey</b><span class="st-d">Tell us about your experience</span><span class="st-t">15 min</span></li>
+      </ol>
+      <button type="button" class="gate-go" id="inGo">Start</button>
+    </div>
+
+    <div class="gate-card in" id="inPre1" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Pre-survey</span><span class="stage-sub">Part 1 of 2</span></div>
+      <div class="gate-title">About you</div>
+      <div class="pq-grid">
+        <div class="pq" data-key="full_name" data-kind="text"><label for="pqName">Full name</label><input class="pq-in" id="pqName" type="text" autocomplete="name" maxlength="80"></div>
+        <div class="pq" data-key="email" data-kind="email"><label for="pqEmail">Email address</label><input class="pq-in" id="pqEmail" type="email" autocomplete="email" inputmode="email" maxlength="120"></div>
+        <div class="pq" data-key="age" data-kind="age"><label for="pqAge">Age</label><input class="pq-in" id="pqAge" type="number" inputmode="numeric" min="18" max="120"></div>
+        <div class="pq" data-key="gender" data-kind="choice"><label>Gender</label>
+          <div class="pq-opts" role="radiogroup" aria-label="Gender"><button type="button" data-v="Male">Male</button><button type="button" data-v="Female">Female</button><button type="button" data-v="Prefer not to say">Prefer not to say</button></div></div>
+      </div>
+      <div class="pq" data-key="robot_experience" data-kind="choice"><label>Have you ever talked with a physical robot in person (for example, a guide robot or a reception robot)?</label>
+        <div class="pq-opts" role="radiogroup" aria-label="Talked with a physical robot"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div></div>
+      <div class="pq" data-key="coda_familiarity" data-kind="scale"><label>How familiar are you with the 6th floor of the CODA building at Georgia Tech?</label>
+        <div class="pq-scale" role="radiogroup" aria-label="Familiarity, 1 to 7"></div>
+        <div class="sv-ends"><span>Never been there</span><span>Know it very well</span></div></div>
+      <div class="pq" data-key="guide_preference" data-kind="scale"><label>When a robot guide shows me a new place, I would prefer…</label>
+        <div class="pq-scale" role="radiogroup" aria-label="Preference, 1 to 7"></div>
+        <div class="sv-ends"><span>Just the key facts</span><span>Stories and conversation</span></div></div>
+      <div class="cn-err" id="in1Err" role="alert"></div>
+      <div class="cn-row">
+        <button type="button" class="cn-back" id="in1Back">Back</button>
+        <button type="button" class="gate-go" id="in1Go">Next</button>
+      </div>
+    </div>
+
+    <div class="gate-card in" id="inPre2" style="display:none">
+      <div class="stage-head"><span class="stage-chip practice">Pre-survey</span><span class="stage-sub">Part 2 of 2</span></div>
+      <div class="gate-title">I see myself as…</div>
+      <div class="cn-sub">Rate how well each pair of traits describes you, even if one trait fits better than the other.</div>
+      <div class="pq-legend"><span><b>1</b> Disagree strongly</span><span><b>4</b> Neither agree nor disagree</span><span><b>7</b> Agree strongly</span></div>
+      <div class="pq-tipi">
+          <div class="pq-t" data-key="tipi_1" data-kind="scale"><span class="pq-tl"><i>1.</i> Extraverted, enthusiastic</span><div class="pq-scale" role="radiogroup" aria-label="Extraverted, enthusiastic, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_2" data-kind="scale"><span class="pq-tl"><i>2.</i> Critical, quarrelsome</span><div class="pq-scale" role="radiogroup" aria-label="Critical, quarrelsome, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_3" data-kind="scale"><span class="pq-tl"><i>3.</i> Dependable, self-disciplined</span><div class="pq-scale" role="radiogroup" aria-label="Dependable, self-disciplined, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_4" data-kind="scale"><span class="pq-tl"><i>4.</i> Anxious, easily upset</span><div class="pq-scale" role="radiogroup" aria-label="Anxious, easily upset, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_5" data-kind="scale"><span class="pq-tl"><i>5.</i> Open to new experiences, complex</span><div class="pq-scale" role="radiogroup" aria-label="Open to new experiences, complex, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_6" data-kind="scale"><span class="pq-tl"><i>6.</i> Reserved, quiet</span><div class="pq-scale" role="radiogroup" aria-label="Reserved, quiet, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_7" data-kind="scale"><span class="pq-tl"><i>7.</i> Sympathetic, warm</span><div class="pq-scale" role="radiogroup" aria-label="Sympathetic, warm, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_8" data-kind="scale"><span class="pq-tl"><i>8.</i> Disorganized, careless</span><div class="pq-scale" role="radiogroup" aria-label="Disorganized, careless, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_9" data-kind="scale"><span class="pq-tl"><i>9.</i> Calm, emotionally stable</span><div class="pq-scale" role="radiogroup" aria-label="Calm, emotionally stable, 1 to 7"></div></div>
+          <div class="pq-t" data-key="tipi_10" data-kind="scale"><span class="pq-tl"><i>10.</i> Conventional, uncreative</span><div class="pq-scale" role="radiogroup" aria-label="Conventional, uncreative, 1 to 7"></div></div>
+      </div>
+      <div class="cn-err" id="in2Err" role="alert"></div>
+      <div class="cn-row">
+        <button type="button" class="cn-back" id="in2Back">Back</button>
+        <button type="button" class="gate-go" id="in2Go">Next: consent form</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Consent (research mode, after the pre-survey): key information -> full form -> signature.
        The wording is the consent form's own (static/consent/consent_form.pdf); app.js runs the steps. -->
   <div id="consentGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="cnTitle1">
     <div class="gate-card cn" id="cnKey">
@@ -142,7 +222,7 @@
             <li>This study looks at how people interact with an AI-powered tour guide robot and how different communication styles affect their experience.</li>
             <li>You will <b>interact with a virtual robot</b> during an online guided tour and <b>choose the robot responses you prefer</b>.</li>
             <li>After the interaction, you will complete <b>a short survey</b>.</li>
-            <li>The whole study will take <b>about 30 minutes</b>.</li>
+            <li>The whole study will take <b>up to 1 hour</b>.</li>
           </ul></section>
         <section class="ov-sec"><h3>Are there any risks?</h3>
           <ul>
@@ -183,7 +263,7 @@
           <li>Participants must be 18 or older.</li>
           <li>Participants should not be afraid of interacting with robots</li>
           <li>Participants must be proficient in English</li>
-          <li>For the virtual study, you must be willing to engage in about 30 minutes online using a device with a microphone and a stable internet connection.</li>
+          <li>For the virtual study, you must be willing to engage in up to 1 hour online using a device with a microphone and a stable internet connection.</li>
           <li>Participants must voluntarily consent to participate.</li>
         </ul>
         <h3>Procedures:</h3>
@@ -192,9 +272,12 @@
         <h3>Risks or Discomforts:</h3>
         <p>Risks are small, like everyday activities like talking to someone or using a simple machine. You might feel frustrated if the robot does not respond as expected. You might feel uncomfortable sharing personal thoughts. If you do not want to answer a question in the post-survey, you can skip it.</p>
         <h3>Benefits:</h3>
-        <p>You might not get direct benefits, but your participation will help researchers understand and improve AI-powered tour guide robot. You will receive $5 in cash or a gift card for completing the study. U.S. Tax Law requires that a 1099-misc be issued if U.S. tax residents receive $600 or more per calendar year. If non-U.S. tax residents receive more than $75, mandatory 30% withholding is required. Your address and Tax I.D. may be collected for compensation purposes only. This information will be shared only with the Georgia Tech department that issues compensation, if any, for your participation.</p>
+        <p>You might not get direct benefits, but your participation will help researchers understand and improve AI-powered tour guide robot. You will receive $10 in cash or a gift card for completing the study. U.S. Tax Law requires that a 1099-misc be issued if U.S. tax residents receive $600 or more per calendar year. If non-U.S. tax residents receive more than $75, mandatory 30% withholding is required. Your address and Tax I.D. may be collected for compensation purposes only. This information will be shared only with the Georgia Tech department that issues compensation, if any, for your participation.</p>
         <h3>Use of Photographs, Audio, or Video Recordings:</h3>
-        <ul><li>Audio and video recordings will not be stored during the study. If you speak to the robot, your voice will be used only for real-time speech recognition, and your conversation with the robot will be saved as a text transcript under a participant ID.</li></ul>
+        <ul>
+          <li>No video recordings or photographs will be made. During the tour, audio will not be stored: if you speak to the robot, your voice will be used only for real-time speech recognition, and your conversation with the robot will be saved as a text transcript under a participant ID.</li>
+          <li>In the post-survey, you may answer the questions by voice. These answers will be audio-recorded, stored securely under a participant ID, and transcribed into text for analysis. The recordings will be used only by the research team and will not be published. They will be deleted after transcription. If you do not want your voice to be recorded, you can type your answers instead.</li>
+        </ul>
         <h3>Confidentiality:</h3>
         <p>Your personal information will be kept private. The data will be coded and stored securely. Your name will not appear in any published results. The Georgia Institute of Technology IRB and the Office of Human Research Protections may look over study records during required reviews.</p>
         <h3>Costs to You:</h3>
@@ -282,16 +365,17 @@
       <div class="stage-head"><span class="stage-chip practice">Stage 1</span><span class="stage-sub" id="chillStep">Practice</span></div>
       <div class="gate-title">Robot persona practice</div>
       <div class="ov-grid p1">
-        <section class="ov-sec">
-          <div class="ov-note">The practice at Chill Space goes in this order.</div>
-          <ol class="ov-list">
-            <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
+        <section class="ov-sec flat">
+          <div class="ov-note" id="chillNote">The practice at Chill Space goes in this order.</div>
+          <ol class="ov-list flow">
+            <li><b>Walk, Talk, Ask</b><span>The robot walks with you and makes small talk. You can ask it questions too.</span></li>
             <li><b>Rate</b><span>When you arrive, rate your interest in the spot and how tired you are.</span></li>
             <li><b>Listen</b><span>Then the robot describes the spot twice: as persona A, then as persona B.</span></li>
             <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
           </ol>
         </section>
-
+        <!-- Picture of the practice spot (static/thumbs, the last frame of its walk video). Filled in by app.js. -->
+        <div class="ov-thumbs one" id="chillThumb"></div>
       </div>
       <button type="button" class="gate-go" id="chillGo">Start practice</button>
     </div>
@@ -301,18 +385,34 @@
       <div class="stage-head"><span class="stage-chip tour">Stage 2</span><span class="stage-sub" id="s2Count"></span></div>
       <div class="gate-title">Main tour</div>
       <div class="ov-grid s2">
-        <section class="ov-sec">
+        <section class="ov-sec flat">
           <div class="ov-note">Every stop goes in this order.</div>
-          <ol class="ov-list">
-            <li><b>Walk</b><span>The robot walks with you and makes small talk.</span></li>
+          <ol class="ov-list flow">
+            <li><b>Walk, Talk, Ask</b><span>The robot walks with you and makes small talk. You can ask it questions too.</span></li>
             <li><b>Rate</b><span>When you arrive, rate your interest in the spot and how tired you are.</span></li>
             <li><b>Choose</b><span>Then choose which robot persona you want as your tour guide: A or B.</span></li>
             <li><b>Listen</b><span>The robot describes the spot as that persona.</span></li>
             <li><b>Q&amp;A</b><span>Ask anything about the spot, then move on.</span></li>
           </ol>
         </section>
+        <!-- One picture per stop, in tour order. Filled in by app.js. -->
+        <div class="ov-thumbs" id="ovTour"></div>
       </div>
       <button type="button" class="gate-go" id="s2Go">Start main tour</button>
+    </div>
+
+    <!-- Shown after the practice intro card, right before the practice walk: how to take the conversation
+         (three things that are all fine), then the one rule of the session, set apart from them. -->
+    <div class="gate-card ov nt" id="gateNotes" style="display:none">
+      <div class="gate-title">Before we start</div>
+      <div class="nt-lead">There are no right or wrong answers.</div>
+      <ul class="nt-list">
+        <li><b>No pressure.</b><span>Short or long answers, questions, or silence are all fine.</span></li>
+        <li><b>Be honest.</b><span>If a place bores you or you get tired, let it show.</span></li>
+        <li><b>Be yourself.</b><span>No need to act nicer or harsher than usual.</span></li>
+      </ul>
+      <div class="nt-rule"><b>One limit</b><span>Your time with the robot is capped at <span id="ntLimit">40</span> minutes. The timer on the screen shows what is left.</span></div>
+      <button type="button" class="gate-go" id="ntGo">Start practice</button>
     </div>
 
     <div class="gate-card wide" id="gateCheck">
@@ -372,9 +472,100 @@
       <div class="gate-sub">This tour works in landscape mode only.</div>
     </div>
   </div>
+
+  <!-- Post-survey (research mode, after End Tour): four parts, one screen each. app.js fills in the
+       participant's own persona choices and saves the answers (/save_post_survey). Every question is optional. -->
+  <div id="surveyGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="psTitle">
+    <div class="gate-card ps">
+      <div class="stage-head"><span class="stage-chip practice">Post-survey</span><span class="stage-sub" id="psStep">Part 1 of 4</span></div>
+      <div class="gate-title" id="psTitle">Robot tour</div>
+      <div class="ps-note" id="psNote" role="status"></div>
+
+      <div class="ps-part" data-title="Robot tour">
+        <div class="cn-sub">You just took a tour with a guide robot. The robot made small talk with you while moving between spots, and explained each spot in the robot persona you chose (A or B). Now we would like to hear about your experience. You can skip any question you do not want to answer.</div>
+        <div class="ps-q" data-key="tour_like">
+          <label for="psA1"><span class="ps-n"></span><span class="ps-qt">What did you like about the tour with the robot, and why?</span></label>
+          <textarea class="ps-in" id="psA1" rows="3" maxlength="4000"></textarea>
+        </div>
+        <div class="ps-q" data-key="tour_dislike">
+          <label for="psA2"><span class="ps-n"></span><span class="ps-qt">What didn't you like about the tour with the robot, and how would you change it?</span></label>
+          <textarea class="ps-in" id="psA2" rows="3" maxlength="4000"></textarea>
+        </div>
+      </div>
+
+      <div class="ps-part" data-title="Small talk">
+        <div class="cn-sub">The robot made small talk with you while moving between spots.</div>
+        <div class="ps-q" data-key="smalltalk_like_dislike">
+          <label for="psA3"><span class="ps-n"></span><span class="ps-qt">What did you like or dislike about it? Why?</span></label>
+          <textarea class="ps-in" id="psA3" rows="3" maxlength="4000"></textarea>
+        </div>
+        <div class="ps-q" data-key="smalltalk_when">
+          <label for="psA4"><span class="ps-n"></span><span class="ps-qt">When do you think small talk with a tour-guide robot would be welcome, and when would it not be?</span></label>
+          <textarea class="ps-in" id="psA4" rows="3" maxlength="4000"></textarea>
+        </div>
+        <div class="ps-q" data-key="smalltalk_better">
+          <label for="psA5"><span class="ps-n"></span><span class="ps-qt">How can we make the small talk better?</span></label>
+          <textarea class="ps-in" id="psA5" rows="3" maxlength="4000"></textarea>
+        </div>
+      </div>
+
+      <div class="ps-part" data-title="Robot personas">
+        <div class="cn-sub">At each stop, you chose robot persona A or B. Here are the two personas and your choices in this tour.</div>
+        <div class="ps-personas">
+          <div class="ps-p">
+            <div class="ps-ph"><i class="ps-badge">A</i><b>Functional</b></div>
+            <ul><li>Short</li><li>Key facts only</li><li>Plain and direct</li><li>No humor</li></ul>
+          </div>
+          <div class="ps-p">
+            <div class="ps-ph"><i class="ps-badge b">B</i><b>Social</b></div>
+            <ul><li>Longer</li><li>Facts plus a story</li><li>Warm and chatty</li><li>A light joke</li></ul>
+          </div>
+        </div>
+        <div class="ps-logcard">
+          <h3>Your choices in this tour</h3>
+          <ol class="ps-log" id="psLog"></ol>
+          <div class="ps-tally" id="psTally"></div>
+        </div>
+        <div class="ps-q" data-key="persona_prefer">
+          <label for="psA6"><span class="ps-n"></span><span class="ps-qt" id="psQ6">What made you prefer the persona you chose most often?</span></label>
+          <textarea class="ps-in" id="psA6" rows="3" maxlength="4000"></textarea>
+        </div>
+        <div class="ps-q" data-key="persona_switch" id="psQ7wrap">
+          <label for="psA7"><span class="ps-n"></span><span class="ps-qt">You switched personas during the tour. What made you switch?</span></label>
+          <textarea class="ps-in" id="psA7" rows="3" maxlength="4000"></textarea>
+        </div>
+        <div class="ps-q" data-key="persona_when">
+          <label for="psA8"><span class="ps-n"></span><span class="ps-qt">During a tour, when do you think each persona would be a good fit?</span></label>
+          <textarea class="ps-in" id="psA8" rows="3" maxlength="4000"></textarea>
+        </div>
+      </div>
+
+      <div class="ps-part" data-title="Improvement">
+        <div class="ps-q" data-key="improve">
+          <label for="psA9"><span class="ps-n"></span><span class="ps-qt">Is there anything you would like to add or change to make the tour-guide robot better? For example, &ldquo;I wish the robot would do X or Y.&rdquo; Why do you want that?</span></label>
+          <textarea class="ps-in" id="psA9" rows="4" maxlength="4000"></textarea>
+        </div>
+      </div>
+
+      <div class="cn-err" id="psErr" role="alert"></div>
+      <div class="cn-row">
+        <button type="button" class="cn-back" id="psBack">Back</button>
+        <button type="button" class="gate-go" id="psGo">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Last screen: the closing clip and a thank-you line. -->
+  <div id="thanksGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="tyTitle">
+    <div class="gate-card ty">
+      <video id="tyVideo" muted playsinline></video>
+      <div class="gate-title" id="tyTitle">Thank you</div>
+      <div class="cn-sub" id="tyText">The tour is complete. You can close this page.</div>
+    </div>
+  </div>
   {% endif %}
 
-  <script>window.APP = { mode: "{{ mode | default('research') }}", rater: "{{ rater_id | default('') }}" };</script>
+  <script>window.APP = { mode: "{{ mode | default('research') }}", rater: "{{ rater_id | default('') }}", abSwap: {{ 'true' if ab_swap else 'false' }} };</script>
   <script src="{{ url_for('static', filename='realtime-voice.js') }}"></script>
   <script src="{{ url_for('static', filename='text-chat.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>

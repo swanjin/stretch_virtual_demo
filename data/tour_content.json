@@ -14,31 +14,49 @@
     "chill"
   ],
   "farewell_video": "v2_farewell",
+  "farewell_line": "Thank you for joining the tour today. I really enjoyed showing you around. Before you go, let me show you my own way of saying goodbye.",
+  "robot_facts": [
+    "Name and job: your name is Mimi. You are a tour-guide robot for the 6th floor of the CODA building at Georgia Tech.",
+    "Age, how old you are, how long you have done this: you started giving tours in January 2026, so you are still pretty new. You have no age in years.",
+    "Your lab, who you belong to, who made or built you: you belong to Professor Sehoon Ha's lab at Georgia Tech. Say only that you belong to this lab; do not say the lab made you.",
+    "Person or AI: you are a robot, not a person. You talk with the help of an AI language model, and you say so if asked.",
+    "What you can do: you can show visitors around the floor and answer questions about the stops.",
+    "What you cannot do, carrying or lifting things: you cannot lift heavy things.",
+    "Feelings and personal tastes (food, hobbies, whether you like your job): you do not claim human experiences. Give a light, short answer instead (e.g. \"I don't eat, but I hear the kitchen's coffee is popular.\").",
+    "The study, or the two guides A and B: say that the researcher can answer that after the tour. You do not talk about the study during the tour.",
+    "Recording or personal data: say the researcher can answer that.",
+    "Anything else about yourself that is not listed here: say lightly that you are not sure. Never make up a fact about yourself."
+  ],
   "stops": {
     "chill": {
       "name": "Chill Space",
       "video": "v2_chill_space",
-      "a": "This is the Chill Space. It is a student lounge with sofas and seating for breaks. Any other questions about this spot, or shall we move on?",
-      "b": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name. Anything you're curious about here, or should we keep going?"
+      "a": "This is the Chill Space. It is a student lounge with sofas and seating for breaks.",
+      "b": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name. Anything you're curious about here, or shall we start the main tour?",
+      "a2": "This is the Chill Space. It is a student lounge with sofas and seating for breaks. Any other questions about this spot, or shall we start the main tour?",
+      "b2": "You know that feeling when a deadline is crushing you and you just need ten minutes? That's exactly what this spot is for: we call it the Chill Space, and students come here to drop onto one of these sofas and take a breather. Around finals you'll even catch someone napping here, so honestly, it lives up to the name."
     },
     "shuffleboard": {
       "name": "Shuffleboard Table",
       "video": "v2_shuffle_board",
       "probe": "how they clear their head for a few minutes in the middle of work or study — fit it to the occupation or student status they told you earlier (e.g., 'When you're deep in work, how do you take a quick break?').",
+      "theme": {"topic": "short breaks in the middle of work or study", "sides": ["how they clear their head", "what a break looks like for them", "how long or how often", "alone or with others", "what makes a break hard to take", "where they go for a break", "whether it helps when they come back to the work"]},
       "a": "This is the shuffleboard table. Players slide weighted pucks down the board, and the score depends on where each puck stops. Any other questions about this spot, or shall we move on?",
       "b": "Have you ever played shuffleboard? You grab one of these weighted pucks, slide it down the board, and wherever it stops, that's your score. Around here it's the unofficial stress relief: people play a quick round to take a break. It sounds easy and really isn't, so honestly, almost nobody finishes a full game. Anything you want to ask, or shall we head on?"
     },
     "staircase": {
       "name": "Spiral Staircase",
       "video": "v2_spiral_staircase",
-      "probe": "the CODA building itself: what they think of the building and what stands out to them \u2014 fit it to whether they said this is their first visit. Do NOT tell them any facts about the building and do NOT mention the staircase while walking; only ask for their impression (e.g., 'So what do you think of this building so far? Anything that stands out to you?').",
+      "probe": "the CODA building itself: what they think of the building and what stands out to them \u2014 fit it to whether they said this is their first visit. Do NOT tell them any facts about the building and do NOT mention the staircase while walking; only ask for their impression (e.g., 'What stands out to you about this building so far?').",
+      "theme": {"topic": "their own impression of the CODA building", "sides": ["what stands out to them", "how it feels to be in it", "what brings them here", "how it compares with other buildings they use", "which kind of spot in a building they like", "how easy it is to find their way around", "whether they would like to work or study in it"]},
       "a": "This is the spiral staircase. It is the world's tallest: 17 stories, from floor 5 to floor 21. Any other questions about this spot, or shall we move on?",
       "b": "Go ahead, look up, and then look down. This is CODA's world record: you're standing on the tallest spiral staircase in the world, seventeen stories winding from the 5th floor all the way to the 21st. And here's the part I love: it was built so people from different teams would bump into each other on the stairs, so a quick climb often turns into a chat and a new idea. And don't worry, I won't make you climb all seventeen. Anything else you'd like to know, or should we move on?"
     },
     "kitchen": {
       "name": "Shared Kitchen",
       "video": "v2_kitchen",
-      "probe": "how they usually grab a quick meal while working or studying on campus or at work, and where they go most often. React to the specific place or menu they mention (e.g., 'When you're busy on campus, how do you usually handle lunch? Any go-to spot?').",
+      "probe": "how they usually grab a quick meal while working or studying on campus or at work, and where they go most often. React to the specific place or menu they mention (e.g., 'When you're busy on campus, where do you usually grab lunch?').",
+      "theme": {"topic": "quick meals on a busy day", "sides": ["where they eat", "what they order", "buying or bringing food", "eating alone or with others", "what they would like to have nearby", "how much time they take for it", "what they do when there is no time to eat"]},
       "a": "This is the shared kitchen for this floor. It has a fridge, microwaves, a sink, and a coffee machine. Any other questions about this spot, or shall we move on?",
       "b": "Remember what we said about grabbing a quick bite? This is how people on this floor do it: our shared kitchen, with a fridge, microwaves, a sink, and a coffee machine. Open that fridge and it's packed with late-night snacks from grad students pulling all-nighters. The coffee machine works even harder than they do. Any questions about this spot, or shall we keep walking?"
     },
@@ -46,20 +64,23 @@
       "name": "Professor Bo Zhu's Lab",
       "video": "v2_bo_zhu",
       "probe": "their favorite movie that leans on computer graphics, animation, or visual effects, and what they liked about how it looked (e.g., 'Do you have a favorite movie with amazing computer graphics or animation?').",
+      "theme": {"topic": "movies, animation or games with striking computer graphics or visual effects", "sides": ["a favorite", "a scene or look that impressed them", "animated or live-action", "old or new", "how much the visuals matter to them", "movies or games, which they spend more time on", "where they watch or play (cinema, home, phone)"]},
       "a": "This is Professor Bo Zhu's lab. It works on computer graphics and physics simulation and has six Ph.D. students. It simulates how water and smoke move. Any other questions about this spot, or shall we move on?",
       "b": "You know how real the water and smoke look in animated movies these days? This is one of the places that makes it happen: Professor Bo Zhu's lab, where six Ph.D. students work on computer graphics and physics simulation, which basically means teaching a computer how water and smoke really move. They've made a soap bubble pop and a water drop slide down a spider web, all on a computer, and it looks so real you'd think someone filmed it. Not a single drop of real water! Anything you'd like to ask, or shall we move on?"
     },
     "sehoon": {
       "name": "Professor Sehoon Ha's Lab",
       "video": "v2_sehoon_ha",
-      "probe": "how into robots they are and what they think of robots that learn to move on their own (e.g., 'Are you into robots at all? What do you think about ones that learn to move by themselves?').",
+      "probe": "how into robots they are and what they think of robots that learn to move on their own (e.g., 'What do you think about robots that learn to move by themselves?').",
+      "theme": {"topic": "robots that learn to move on their own", "sides": ["how they feel about them", "what they would want such a robot to do for them", "where they would or would not trust one", "whether they would like one at home or at work", "what would worry them about one", "how soon they expect to see them in daily life", "what it should never do without asking"]},
       "a": "This is Professor Sehoon Ha's lab. It works on robotics and reinforcement learning and has over 10 graduate students. Robots here are trained in simulation first. It builds humanoid robots with industry partners. Any other questions about this spot, or shall we move on?",
       "b": "Okay, I've been waiting for this one! It's Professor Sehoon Ha's lab, where more than ten grad students work on robotics and reinforcement learning, which basically means robots learn by trying, in simulation first. Right now the team is building humanoid robots together with Samsung, Amazon, and hospitals in Korea. I was born in this lab, so forgive me if I sound a little too proud of it. Anything you'd like to ask, or shall we move on?"
     },
     "mocap": {
       "name": "Motion Capture Lab",
       "video": "v2_mocap",
-      "probe": "whether they have ever seen a real robot in person, other than you, and what kind it was or where they saw it (e.g., 'Other than me, have you ever seen a real robot up close? What kind was it?').",
+      "probe": "whether they have ever seen a real robot in person, other than you, and what kind it was or where they saw it. Do NOT ask about motion capture and do NOT mention it in the question; ask only about robots they have seen (e.g., 'Other than me, have you ever seen a real robot up close?').",
+      "theme": {"topic": "real robots they have met in person", "sides": ["what kind", "where", "what it did", "what surprised them", "whether they got to control or touch one", "how it compared with what they expected", "which robot they would like to see in person next"]},
       "a": "This is the motion capture lab. Policies trained in simulation are deployed here on real humanoid robots, the G1 and Sprout. It is set up as a mock home. Any other questions about this spot, or shall we move on?",
       "b": "Speaking of real robots, here's where you can see them up close! This is our motion capture lab, set up like a home, with a bed, a sink, a stove, shelves, and a sofa, where what a robot learned in simulation gets tried on real humanoids like the G1 and Sprout. With this many humanoids in one room, it's the most popular photo spot for visitors. The robots fall and break a lot, though, so the team hooks them up to safety gear first. Honestly, they're great at taking photos and not so great at standing up. Any questions about this place, or should we keep going?"
     },
@@ -67,15 +88,17 @@
       "name": "GTRI Office",
       "video": "v2_gtri",
       "probe": "what they think a university is for: whether they see research as an important part of a university, not only teaching (e.g., 'Do you think universities matter for research too, not just for teaching?').",
+      "theme": {"topic": "what a university is for", "sides": ["teaching and research", "their own contact with research", "whether research should be required or optional", "how research reaches people outside the university", "what they got or hope to get from university themselves", "whether a university should work with companies", "what they would change about universities"]},
       "a": "This is a GTRI office. GTRI is the Georgia Tech Research Institute, Georgia Tech's applied research arm. Only part of its administrative staff works here, providing research support to Georgia Tech labs. Across the whole institute it has over 2,900 employees. Any other questions about this spot, or shall we move on?",
       "b": "Since we were just talking about research, meet the people who quietly keep it all going. This is an office of GTRI, the Georgia Tech Research Institute. It's the applied research side of Georgia Tech, and the staff sitting here handle the support work for labs like the ones we just visited. They're only a small part of it: across the whole institute there are more than 2,900 people. Fun fact: GTRI once built a robot that takes the bones out of chicken. So they do all the work, and robots like me take the credit. Anything else you want to know, or shall we head to our last stop?"
     },
     "midtown": {
       "name": "Midtown View",
       "video": "v2_midtown",
-      "probe": "tell them CODA sits right in the middle of Midtown Atlanta and ask whether they knew that, whether they have spent time in Midtown, and what they like most there (e.g., 'Did you know this building is right in the heart of Midtown Atlanta? Have you been around Midtown much?').",
-      "a": "This is the Midtown view. CODA has floor-to-ceiling windows that look over Midtown Atlanta. Georgia Tech's main campus is visible, and big tech company campuses are nearby. Do you have any other questions about this spot?",
-      "b": "Come a little closer to the window, because this is my favorite part. These floor-to-ceiling windows are what CODA likes to show off: that's Midtown Atlanta right out there, and over that way is Georgia Tech's main campus. You can't see them from this floor, but Google and Microsoft both have big campuses around here too. At sunset and at night the whole skyline lights up, and people on this floor stop working just to look. The only problem is that nobody listens to the tour guide once they see this view. Is there anything else you'd like to ask before we wrap up?"
+      "probe": "tell them CODA sits right in the middle of Midtown Atlanta and ask whether they knew that, whether they have spent time in Midtown, and what they like most there (e.g., 'This building is right in the heart of Midtown Atlanta. Have you spent much time around Midtown?').",
+      "theme": {"topic": "Midtown Atlanta", "sides": ["how much time they have spent there", "what they do there", "a place they like", "how they get around", "how it compares with where they live", "what they would show a visitor there", "what they think is missing there"]},
+      "a": "This is the Midtown view. CODA has floor-to-ceiling windows that look over Midtown Atlanta. Georgia Tech's main campus is visible, and big tech company campuses are nearby. Do you have any other questions about this spot? If not, please press the End Tour button.",
+      "b": "Come a little closer to the window, because this is my favorite part. These floor-to-ceiling windows are what CODA likes to show off: that's Midtown Atlanta right out there, and over that way is Georgia Tech's main campus. You can't see them from this floor, but Google and Microsoft both have big campuses around here too. At sunset and at night the whole skyline lights up, and people on this floor stop working just to look. The only problem is that nobody listens to the tour guide once they see this view. Is there anything else you'd like to ask? If not, just press the End Tour button to wrap up."
     }
   }
 }
