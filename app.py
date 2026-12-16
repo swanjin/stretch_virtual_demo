@@ -964,8 +964,18 @@ PARTICIPANT_FILE = DATA_DIR / "participants" / "registry.json"
 _PID_LOCK = threading.Lock()
 
 
+def _known_id_key(key):
+    """A participant ID typed in place of the name ("P002", e.g. in a link for a second session, so that the link
+    carries no name) stands for the person who already has that ID: returns that person's registry key, else key."""
+    if re.fullmatch(r"p\d{3,}", key or "") and PARTICIPANT_FILE.exists():
+        for p in json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", []):
+            if str(p.get("participant_id") or "").lower() == key:
+                return p.get("key") or key
+    return key
+
+
 def _participant_id(name, ep_id):
-    key = re.sub(r"\s+", " ", str(name or "")).strip().lower()
+    key = _known_id_key(re.sub(r"\s+", " ", str(name or "")).strip().lower())
     if not key or key.startswith("zz") or key.startswith("web_user_"):
         return None
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -1012,7 +1022,7 @@ def _name_key(name):
 
 
 def _ab_swap(name, forced=None, assign=True):
-    key = _name_key(name)
+    key = _known_id_key(_name_key(name))
     if not key or key.startswith("zz") or key.startswith("web_user_"):
         return str(forced or "") == "1"
     with _PID_LOCK:
