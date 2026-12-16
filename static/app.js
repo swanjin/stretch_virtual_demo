@@ -19,7 +19,7 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v98-no-auto-advance";   // bump when app.js changes; logged at connect to spot stale caches
+  const BUILD = "wctx-v100-slow-net-lighter-video";   // bump when app.js changes; logged at connect to spot stale caches
   const MODE = (window.APP && window.APP.mode) || "research";
   const DEPLOY = MODE === "deploy";
   // Order of the two personas on the screen, counterbalanced between participants (set by the server, app.py
@@ -280,8 +280,8 @@
     if (_tokens >= TOKEN_LIMIT) forceEnd("🔤 You've reached the token limit, so the session has ended. Thank you for participating! 👋",
       "The session reached its usage limit, so the tour stopped here.");
   }
-  // A session cut short by a limit still ends with the post-survey; `notice` says on its first screen why the tour stopped.
-  function forceEnd(message, notice) {
+  // A session cut short by a limit still ends with the post-survey; `why` says on its first screen why the tour stopped.
+  function forceEnd(message, why) {   // not `notice`: that name would hide the notice() function called below
     if (_ended) return;
     _ended = true; S.tourOver = true;
     if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }
@@ -294,7 +294,7 @@
     if (els.exitArea) els.exitArea.style.display = "none";
     S.currentStop = null; S.videoPlaying = false;
     try { els.video.pause(); } catch (_) {}
-    postSurvey(showThanks, notice);
+    postSurvey(showThanks, why);
   }
 
   // ---------------------------------------------------------------- prompts
@@ -781,7 +781,7 @@
     if (S.farewell) {
       // The closing clip plays ONCE and stays on its last frame. Mimi's recorded goodbye line
       // (static/clips/farewell.wav, record_farewell.py) plays with it; without the file the clip is silent.
-      v.src = `/video/${S.farewell}`; v.muted = true; v.loop = false; v.removeAttribute("loop");
+      v.src = vAddr(S.farewell); v.muted = true; v.loop = false; v.removeAttribute("loop");
       // The closing clip runs at 1.5x (the goodbye line stays at normal speed). Set again on "play":
       // loading a new source resets the rate.
       v.defaultPlaybackRate = 1.5; v.playbackRate = 1.5;
@@ -966,6 +966,132 @@
     _tapEl.style.display = on ? "block" : "none";
   }
 
+  // ---------------------------------------------------------------- walk videos fetched ahead
+  // The walk videos used to stream while they played, and on a slow connection the picture froze every few
+  // seconds (2026-12-16: P003 on all 9 walks, P005 on 2, P004's 50 s walk took 20 min). Now the videos are
+  // fetched whole, one after another in tour order, from the moment the page has the tour content, and a walk
+  // plays its video from memory. A walk whose video is not here yet streams as before, and nothing else is
+  // fetched while it streams (it would share the connection). A phone keeps one video ahead only (memory).
+  const VPRE = {};               // stop key -> { url }: blob URL of a video that is here whole
+  const VPRE_AHEAD = IS_M ? 1 : 99;
+  let _vq = null;                // the fetch that is running: { name, ctl }
+  let _vqHold = false;           // a walk is streaming from the network
+  let _vFrom = 0;                // index in S.seq of the first stop still to be walked to
+  let _vErr = 0;                 // failed fetches (not aborts); the queue gives up after 3
+  let _vprePlaying = null;       // stop key whose blob the <video> is using now
+  // Two sets of files: "hq" (<id>.mp4, 1080p 3 Mbps) and "lq" (<id>_lq.mp4, 720p 1 Mbps) for a slow connection.
+  let _vQ = "hq";
+  const vAddr = (id) => `/video/${id}${_vQ === "lq" ? "_lq" : ""}`;
+  // Switch sets. What was fetched in the other set is let go (not the video on screen now); the queue starts over.
+  function setVideoQuality(q, why) {
+    if (q === _vQ) return;
+    _vQ = q;
+    if (_vq) { const j = _vq; _vq = null; try { j.ctl.abort(); } catch (e) {} }
+    for (const k of Object.keys(VPRE)) {
+      const u = VPRE[k].url; delete VPRE[k];
+      if (k !== _vprePlaying) setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) {} }, 1500);
+    }
+    logEv("net", { k: "quality", q, why: why || null });
+    dbg("video quality -> " + q + (why ? " (" + why + ")" : ""));
+    pumpVideos();
+  }
+  // Connection check: the speed of the first seconds of the first fetch. Below NET_SLOW_MBPS the app changes to the
+  // lighter videos and says so (NET_SLOW_MODE "auto"), or asks the visitor which set to use ("ask", ?slowmode=ask).
+  const NET_SLOW_MBPS = parseFloat(new URLSearchParams(location.search).get("netslow")) || 1;   // ?netslow=9999 shows the notice (test)
+  const NET_SAMPLE_MS = 6000;
+  const NET_SLOW_MODE = new URLSearchParams(location.search).get("slowmode") === "ask" ? "ask" : "auto";
+  let _netMbps = null;           // measured speed, null until the first measurement
+  let _netChecked = false;
+  function netCheck(bytes, ms) {
+    if (_netChecked || ms <= 0) return;
+    _netChecked = true;
+    const mbps = Math.round(bytes * 8 / ms / 10) / 100, slow = mbps < NET_SLOW_MBPS;
+    _netMbps = mbps;
+    logEv("net", { k: "speed", mbps, slow, bytes, ms, mode: NET_SLOW_MODE });
+    dbg("connection: " + mbps + " Mbps" + (slow ? " (slow -> " + NET_SLOW_MODE + ")" : ""));
+    if (!slow || document.getElementById("netSlow")) return;
+    const ask = NET_SLOW_MODE === "ask";
+    if (!ask) setVideoQuality("lq", "slow connection, auto");
+    const d = document.createElement("div");
+    d.id = "netSlow"; d.setAttribute("role", "alert");
+    d.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100000;max-width:min(600px,92vw);" +
+      "display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:#3a2a14;color:#ffe2b8;" +
+      "border:1px solid #d9a35b;font-size:14px;line-height:1.4;box-shadow:0 6px 24px rgba(0,0,0,.35);";
+    const t = document.createElement("span");
+    t.style.cssText = "flex:1 1 260px;";
+    t.textContent = ask
+      ? "Your internet connection looks slow (about " + mbps.toFixed(1) + " Mbps), so the tour videos may pause while they load. " +
+        "If you can, switch to a faster Wi-Fi and reload this page. Otherwise choose:"
+      : "Your internet connection looks slow (about " + mbps.toFixed(1) + " Mbps), so the tour will use lighter videos. " +
+        "If you can, switch to a faster Wi-Fi and reload this page.";
+    const mk = (label, primary, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label;
+      b.style.cssText = "flex:none;padding:6px 14px;border-radius:999px;font-weight:600;cursor:pointer;" +
+        (primary ? "border:0;background:#d9a35b;color:#241a0c;" : "border:1px solid #d9a35b;background:transparent;color:#ffe2b8;");
+      b.addEventListener("click", () => { d.remove(); fn(); });
+      return b;
+    };
+    d.appendChild(t);
+    if (ask) {
+      d.appendChild(mk("Lighter videos (recommended)", true, () => { logEv("net", { k: "slow_choice", q: "lq", mbps }); setVideoQuality("lq", "slow connection, visitor chose"); }));
+      d.appendChild(mk("Keep full quality", false, () => { logEv("net", { k: "slow_choice", q: "hq", mbps }); }));
+    } else d.appendChild(mk("OK", true, () => logEv("net", { k: "slow_notice_closed" })));
+    document.body.appendChild(d);
+  }
+  function pumpVideos() {
+    if (_vq || _vqHold || _vErr >= 3 || !S.seq || !S.seq.length || !window.fetch || !window.AbortController) return;
+    let name = null;
+    for (let i = _vFrom; i < Math.min(S.seq.length, _vFrom + VPRE_AHEAD); i++) if (!VPRE[S.seq[i]]) { name = S.seq[i]; break; }
+    if (!name) return;
+    const t0 = Date.now(), job = (_vq = { name, q: _vQ, ctl: new AbortController() });
+    const dropped = () => { const e = new Error("dropped"); e.name = "AbortError"; return e; };
+    (async () => {
+      const r = await fetch(vAddr(vidOf(name)), { signal: job.ctl.signal });
+      if (!r.ok) {
+        // the lighter file is not on the server: go back to the full set instead of failing three times
+        if (job.q === "lq" && _vQ === "lq") { setVideoQuality("hq", "lighter file missing (HTTP " + r.status + ")"); throw dropped(); }
+        throw new Error("HTTP " + r.status);
+      }
+      let blob, n = 0;
+      if (r.body && r.body.getReader) {
+        const rd = r.body.getReader(), parts = [];
+        for (;;) {
+          const { done, value } = await rd.read();
+          if (done) break;
+          parts.push(value); n += value.length;
+          if (!_netChecked && Date.now() - t0 >= NET_SAMPLE_MS) netCheck(n, Date.now() - t0);
+        }
+        blob = new Blob(parts, { type: "video/mp4" });
+      } else { blob = await r.blob(); n = blob.size; }
+      const ms = Date.now() - t0;
+      netCheck(n, ms);   // a file that came in under NET_SAMPLE_MS is measured over the whole of it
+      if (job.q !== _vQ || _vq !== job) throw dropped();   // the set changed while this one came in
+      VPRE[name] = { url: URL.createObjectURL(blob) };
+      logEv("walk", { k: "video_preloaded", stop: name, q: job.q, mb: Math.round(n / 1e5) / 10, ms, mbps: Math.round(n * 8 / Math.max(ms, 1) / 10) / 100 });
+    })().then(() => true, (e) => {
+      const aborted = !!(e && e.name === "AbortError");
+      if (!aborted) { _vErr += 1; dbg("video fetch failed (" + name + "): " + (e && e.message)); }
+      return !aborted;
+    }).then((again) => { if (_vq !== job) return; _vq = null; if (again) pumpVideos(); });
+  }
+  // The address the walk to `name` plays from. Videos of stops already passed are let go.
+  function walkVideoSrc(name) {
+    const i = S.seq.indexOf(name);
+    for (const k of Object.keys(VPRE)) {
+      if (i < 0 || S.seq.indexOf(k) >= i) continue;
+      const u = VPRE[k].url; delete VPRE[k];
+      setTimeout(() => { try { URL.revokeObjectURL(u); } catch (e) {} }, 1500);   // after the <video> has left it
+    }
+    if (i >= 0) _vFrom = i + 1;
+    const hit = !!VPRE[name];
+    _vprePlaying = hit ? name : null;
+    _vqHold = !hit;
+    if (hit) pumpVideos(); else if (_vq) { try { _vq.ctl.abort(); } catch (e) {} }
+    logEv("walk", { k: hit ? "video_from_preload" : "video_from_network", stop: name, q: _vQ });
+    return hit ? VPRE[name].url : vAddr(vidOf(name));
+  }
+
   // ---------------------------------------------------------------- tour flow
   function playStop(name, lineComing) {
     // first main-tour stop: the Stage 2 card comes first, the walk starts when it is passed
@@ -977,7 +1103,7 @@
     S.phase = "walking"; S.currentStop = name; S.videoPlaying = true; S.walkAnnounced = false; S.unclearN = 0;
     S.walkUserN = 0; S.walkAskN = 1;   // side 0 = the opening question of the walk
     els.placeholder.style.display = "none";
-    els.videoSource.src = `/video/${vidOf(name)}`;
+    els.videoSource.src = walkVideoSrc(name);
     els.video.style.display = "block"; els.video.load();
     const rate = rateFor(name);  // chill/staircase = 1x, the rest = 2x
     els.video.defaultPlaybackRate = rate;
@@ -1138,6 +1264,7 @@
     if (!S.currentStop || !S.videoPlaying) return;
     const name = S.currentStop;
     S.videoPlaying = false; S.stopIndex += 1; S.phase = "arrival";
+    _vqHold = false; pumpVideos();   // the walk is over: go on fetching the videos of the stops ahead
     endWalkLock("arrived");
     logEv("walk", { k: "end", stop: name, practice: isPractice(name) });
     setProgress(stopLabel(name));
@@ -1166,6 +1293,14 @@
   els.video.addEventListener("ended", () => onVideoEnded());
   // walk video actually moving / stopped (autoplay refusal, background tab, rotation): for walk-time accounting
   els.video.addEventListener("playing", () => { showTapToPlay(false); if (S.videoPlaying) logEv("walk", { k: "video_play", stop: S.currentStop, pos: Math.round(els.video.currentTime * 10) / 10 }); });
+  // The picture froze waiting for data (no pause): where it stopped and how many seconds were buffered ahead.
+  els.video.addEventListener("waiting", () => {
+    if (!S.videoPlaying) return;
+    const v = els.video, t = v.currentTime; let ahead = 0;
+    if (t < 0.05) return;   // the wait before the first frame of every walk is not a freeze
+    try { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 0.1 && v.buffered.end(i) > t) ahead = v.buffered.end(i) - t; } catch (e) {}
+    logEv("walk", { k: "video_wait", stop: S.currentStop, pos: Math.round(t * 10) / 10, ahead: Math.round(ahead * 10) / 10, preloaded: _vprePlaying === S.currentStop });
+  });
   els.video.addEventListener("pause", () => { if (S.videoPlaying && !els.video.ended) logEv("walk", { k: "video_pause", stop: S.currentStop, pos: Math.round(els.video.currentTime * 10) / 10 }); });
 
   // Next button: jump to the next checkpoint without waiting.
@@ -1222,7 +1357,7 @@
     S.videoPlaying = false; S.currentStop = null; S.stopIndex = 0; S.phase = "pretour"; S.unclearN = 0;
     S.walkUserN = 0; S.walkAskN = 1;
     els.placeholder.style.display = "none";
-    els.videoSource.src = `/video/${vidOf(S.seq[0])}`;
+    els.videoSource.src = vAddr(vidOf(S.seq[0]));
     els.video.style.display = "block"; els.video.load();
     setProgress(stopLabel(S.seq[0]));
     dbg("jump: start of the tour (welcome)");
@@ -1909,6 +2044,7 @@
     try {
       const d = await fetch("/tour_content").then((r) => r.json());
       S.seq = d.sequence; S.stops = d.stops;
+      pumpVideos();   // the walk videos start coming in while the intro screens are read
       // the practice round exists only in research mode (deploy has no choice to practice)
       S.practice = new Set(DEPLOY ? [] : (d.practice || []));
       S.farewell = d.farewell_video || null;
@@ -1919,7 +2055,7 @@
     // preview the first stop (not played until the visitor agrees)
     if (S.seq.length) {
       els.placeholder.style.display = "none";
-      els.videoSource.src = `/video/${vidOf(S.seq[0])}`;
+      els.videoSource.src = vAddr(vidOf(S.seq[0]));
       els.video.style.display = "block"; els.video.load();
       setProgress(stopLabel(S.seq[0]));
     }

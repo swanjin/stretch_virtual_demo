@@ -188,7 +188,8 @@ def cmd_videos(c, a):
         if len(p) == 2:
             have[p[1].lstrip("*")] = p[0]
     todo, total = [], 0
-    for vid in video_ids():
+    # <id>_lq.mp4 = the lighter set the app changes to on a slow connection (static/app.js, setVideoQuality)
+    for vid in [v for i in video_ids() for v in (i, i + "_lq")]:
         f = vdir / f"{vid}.mp4"
         if not f.exists():
             print(f"  MISSING on this computer: {f.name}")
