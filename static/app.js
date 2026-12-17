@@ -19,9 +19,14 @@
   };
   if (!els.mic) return;
 
-  const BUILD = "wctx-v105-wait-card-always";   // bump when app.js changes; logged at connect to spot stale caches
-  const MODE = (window.APP && window.APP.mode) || "research";
+  const BUILD = "wctx-v116-overview-no-repeat";   // bump when app.js changes; logged at connect to spot stale caches
+  const MODE = (window.APP && window.APP.mode) || "collection";   // "collection" (Data Collection Study; "research" until v106), "evaluation", "deploy"
   const DEPLOY = MODE === "deploy";
+  // Evaluation Study (?mode=evaluation, chosen on the start page): the same session as the Data Collection Study
+  // (surveys, consent, practice, ratings, logging), but there is no persona box: after the two ratings the robot
+  // describes the stop in the persona the model predicts from the walking talk (evalAssign). Its data is kept apart
+  // on the server (app.py STUDIES, data/evaluation, IDs E001...). MODE "collection" = the Data Collection Study.
+  const EVAL = MODE === "evaluation";
   // Order of the two personas on the screen, counterbalanced between participants (set by the server, app.py
   // _ab_swap). In the code and in the data "A" is always Functional and "B" always Social. With AB_SWAP the
   // participant SEES them the other way round: left "A" = Social, right "B" = Functional, in the practice and in
@@ -58,13 +63,15 @@
   const VIDEO_RATE = 1.0;  // the v2 walk segments are already sped up 2x in the file, so play them as-is
   const SLOW_STOPS = new Set();
   const rateFor = (name) => (SLOW_STOPS.has(name) ? 1.0 : VIDEO_RATE);
-  const SESSION_ID = (crypto && crypto.randomUUID) ? crypto.randomUUID() : "s-" + Date.now();
+  // The id of this session. It is changed once, before anything is saved, when the visitor goes on with an earlier
+  // session (resumeOffer -> adopt): every request reads it when it is made.
+  let SESSION_ID = (crypto && crypto.randomUUID) ? crypto.randomUUID() : "s-" + Date.now();
   // Every request to this server carries the session id (research sessions), so the server can file what each
   // OpenAI call used under this session (app.py _note_usage -> the dashboard's Tokens tab).
   if (!DEPLOY && window.APP && window.APP.rater) {
     const plain = window.fetch.bind(window);
     window.fetch = (u, o) => {
-      if (typeof u === "string" && u.startsWith("/")) { o = Object.assign({}, o); o.headers = Object.assign({}, o.headers, { "X-Episode": SESSION_ID }); }
+      if (typeof u === "string" && u.startsWith("/")) { o = Object.assign({}, o); o.headers = Object.assign({}, o.headers, { "X-Episode": SESSION_ID }, EVAL ? { "X-Study": "evaluation" } : {}); }
       return plain(u, o);
     };
   }
@@ -144,7 +151,9 @@
   // Every chat line (push) and every screen change, click and app marker (dbg) gets a timestamp and is
   // saved in the session file under "conversation" and "events". Sent every 5 s and when the page is
   // hidden or closed. Only new entries are sent each time; the server appends them by index.
-  const LOG = { ev: [], sentM: 0, sentE: 0, busy: false, screen: null, on: !DEPLOY && !!(window.APP && window.APP.rater) };
+  // baseM / baseE: how many lines and events the server already has for this session when it is a continued one
+  // (they are kept, the new ones are added after them); hold: nothing is sent until that is known.
+  const LOG = { ev: [], sentM: 0, sentE: 0, baseM: 0, baseE: 0, hold: false, busy: false, screen: null, on: !DEPLOY && !!(window.APP && window.APP.rater) };
   function logEv(type, d) {
     if (!LOG.on) return;
     const t = Date.now();
@@ -165,11 +174,11 @@
       + (box ? (vis($("stopSurvey")) ? ":ratings" : ":persona-box") : "") + (vis(els.exitArea) ? ":end-button" : "");
   }
   function flushLog(last) {
-    if (!LOG.on || (LOG.busy && !last)) return;
+    if (!LOG.on || LOG.hold || (LOG.busy && !last)) return;
     const fromM = LOG.sentM, fromE = LOG.sentE;
     const m = S.messages.slice(fromM), e = LOG.ev.slice(fromE);
     if (!m.length && !e.length) return;
-    const body = { mode: MODE, episode_id: SESSION_ID, user_name: window.APP.rater, msg_from: fromM, ev_from: fromE, events: e,
+    const body = { mode: MODE, episode_id: SESSION_ID, user_name: window.APP.rater, msg_from: LOG.baseM + fromM, ev_from: LOG.baseE + fromE, events: e,
       messages: m.map((x) => ({ role: x.role === "assistant" ? "robot" : "user", text: x.text, t: x.t, at: x.at, stop: x.stop, phase: x.phase })) };
     if (!fromM && !fromE) body.client = { build: BUILD, input: INPUT_MODE, ab_order: AB_SWAP ? "swapped" : "standard", ua: navigator.userAgent, width: innerWidth, height: innerHeight,
       tz: (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || "", query: (() => { const q = new URLSearchParams(location.search); q.delete("rater"); return q.toString(); })() };   // without the name
@@ -177,7 +186,7 @@
     fetch("/save_session_log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: !!last })
       .then((r) => r.json()).then((d) => {
         if (d && d.ok) { LOG.sentM = Math.max(LOG.sentM, fromM + m.length); LOG.sentE = Math.max(LOG.sentE, fromE + e.length); }
-        else if (d && d.have_m != null) { LOG.sentM = d.have_m; LOG.sentE = d.have_e; }   // the server has fewer entries than we thought: resend from there
+        else if (d && d.have_m != null) { LOG.sentM = Math.max(0, d.have_m - LOG.baseM); LOG.sentE = Math.max(0, d.have_e - LOG.baseE); }   // the server has fewer entries than we thought: resend from there
       }).catch(() => {}).finally(() => { LOG.busy = false; });
   }
   if (LOG.on) {
@@ -1475,7 +1484,7 @@
       if (speaking) { dbg("skip: persona line cut short"); return; }   // its own flow goes on (B box / Q&A)
       if (boxOpen() && S._pending) {
         const P = S._pending;
-        if (P.survey) { dbg("skip: ratings skipped (" + P.name + ")"); openPersonaBox(); return; }
+        if (P.survey) { dbg("skip: ratings skipped (" + P.name + ")"); afterRatings(); return; }
         if (P.practice && P.next === FIRST) { dbg("skip: practice first -> second"); P.next = SECOND; setOptionsUI(SECOND); return; }
         dbg("skip: persona box closed without a choice (" + P.name + ")");
         closeBox(); skipToNextStop(true);
@@ -1502,20 +1511,21 @@
       if (gateOpen()) {
         if (gateVis("gateStage2")) { if (S2.cancel) S2.cancel(); return; }   // back to the practice stop
         if (gateVis("gateNotes")) { $("gateNotes").style.display = "none"; $("gateChill").style.display = ""; return; }   // back to the practice intro card
-        if (gateVis("gateChill")) {      // back to the mic check (phones) or to the overview (desktop)
-          $("gateChill").style.display = "none";
-          if (IS_M) $("gateCheck").style.display = ""; else if (OV.reopen) OV.reopen();
-          return;
-        }
-        if (gateVis("gateOverview")) {   // first card of the session: back to the consent screens, else to the pre-survey
+        // Order of the cards: device check -> download -> (talk practice) -> "How the tour works" -> practice intro.
+        const toConsent = () => {        // the first card of this gate: back to the consent screens, else to the pre-survey
           const sg = $("startGate"), again = () => sg.classList.add("show");
           if (CN.reopen) { sg.classList.remove("show"); CN.reopen(again); }
           else if (IN.reopen) { sg.classList.remove("show"); IN.reopen(again); }
+        };
+        if (gateVis("gateChill")) { $("gateChill").style.display = "none"; $("gateOverview").style.display = ""; return; }   // back to "How the tour works"
+        if (gateVis("gateOverview")) {   // back to the device check (phones); on a desktop it is the first card
+          $("gateOverview").style.display = "none";
+          if (IS_M) $("gateCheck").style.display = ""; else toConsent();
           return;
         }
         if (gateVis("gateNet")) { $("gateNet").style.display = "none"; $("gateCheck").style.display = ""; return; }
         if (gateVis("gatePractice")) { try { stopPractice(); } catch (e) {} $("gatePractice").style.display = "none"; $("gateCheck").style.display = ""; return; }
-        if (gateVis("gateCheck") && OV.reopen) OV.reopen();
+        if (gateVis("gateCheck")) toConsent();
         return;
       }
       await settle();
@@ -1638,7 +1648,7 @@
       const practice = isPractice(name);
       // Data collection: the prediction is not used or shown here, and it can be made afterwards from the saved
       // walking talk, so the embedding call is skipped. ?predict=1 turns it back on (deploy mode always predicts).
-      if (LIVE_PREDICT) predictLive(name);
+      if (LIVE_PREDICT || EVAL) predictLive(name);   // Evaluation Study: the prediction decides the persona (evalAssign)
       S._pending = { name, gen: generateChoice(name, recentUser), practice, next: FIRST, busy: false, survey: true };
       showSurvey();
       els.options.style.display = "block";
@@ -1673,7 +1683,7 @@
       S.ratings[P.name] = r;
       dbg("ratings " + P.name + ": interest " + r.interest + ", tired " + r.fatigue);
       saveStopRating(P.name, r, P.practice);
-      openPersonaBox();
+      afterRatings();
     };
   })();
   function showSurvey() {
@@ -1684,7 +1694,7 @@
     els.options.dataset.step = "";
     els.options.dataset.view = "survey";
     const title = els.options.querySelector(".panel-title");
-    if (title) title.textContent = "Two quick questions before the robot personas";
+    if (title) title.textContent = EVAL ? "Two quick questions about this stop" : "Two quick questions before the robot personas";
     // The interest question names the place itself; the tiredness question is about the tour so far (not the
     // moment). The wording is set here, so the page template stays as it is. (Until v96: "You just arrived at X.",
     // "How interested are you in this place?", "How tired are you right now?", ends "Not at all" / "Very tired".)
@@ -1700,7 +1710,30 @@
       }
     }
   }
-  // Ratings answered (or skipped with the Skip button): show the persona box itself.
+  // Ratings answered (or skipped with the Skip button): the persona box (Data Collection Study), or the predicted
+  // persona at once (Evaluation Study).
+  function afterRatings() { if (EVAL) evalAssign(); else openPersonaBox(); }
+  // Evaluation Study: no box. The persona is the model's prediction for this stop (asked when the ratings opened,
+  // PRED[name]); "B" when it did not come within 8 s. The practice stop works the same way but saves no datapoint.
+  async function evalAssign() {
+    const P = S._pending; if (!P) return;
+    const { name, gen, practice } = P; S._pending = null;
+    const snapshot = S.messages.slice();   // conversation before the description (saved with the label)
+    els.options.style.display = "none";
+    const ph = bubble("assistant", "…");
+    const pred = PRED[name] ? await Promise.race([PRED[name], new Promise((r) => setTimeout(() => r(null), 8000))]) : null;
+    const label = pred && (pred.label === "A" || pred.label === "B") ? pred.label : "B";
+    S.latestLabel = label; S.personaChosen = true; S.choices[name] = label;
+    logEv("assigned", { stop: name, label, prob_B: pred ? pred.prob_B : null, cold_start: pred ? !!pred.cold_start : null, fallback: !pred, practice: !!practice });
+    dbg("evaluation: persona " + label + " for " + name + (pred ? " (prob_B " + pred.prob_B + (pred.cold_start ? ", cold start" : "") + ")" : " (no prediction -> B)"));
+    const res = await gen;
+    ph.remove();
+    if (!res.ok) console.warn("[options] generation failed - using the stop's own content");
+    const text = chosenLine(name, label, res);
+    if (!text) { S.busyAB = false; resumeQA(name); return; }
+    if (!practice) savePersonaDatapoint(name, label, snapshot);
+    await chooseAndSpeak(name, text);
+  }
   function openPersonaBox() {
     const P = S._pending; if (!P) return;
     P.survey = false;
@@ -1710,7 +1743,7 @@
     try {
       await fetch("/save_stop_rating", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
+        body: JSON.stringify({ mode: MODE, episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
           practice: !!practice, interest: r.interest, fatigue: r.fatigue, user_name: window.APP.rater, modality: INPUT_MODE }),
       });
     } catch (e) { console.error("[rating]", e); }
@@ -1912,7 +1945,7 @@
       await fetch("/save_persona_datapoint", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mode: "research", episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
+          mode: MODE, episode_id: SESSION_ID, stop_id: realNo(name), stop_name: name,
           transcript, visitor_turns, walk_turns, label, user_name: window.APP.rater, modality: INPUT_MODE,
           interest: (S.ratings[name] || {}).interest, fatigue: (S.ratings[name] || {}).fatigue,
           predicted_label: pred ? pred.label : null,
@@ -1939,9 +1972,9 @@
   // a screen that lies behind the current one, or anything after the tour has ended, reloads the page
   // with ?goto=<key> and goes there from the start (a new session). Stops are opened directly.
   const BM = { busy: false, panel: null };
-  // 0 consent · 1 overview · 2 device check · 3 talk practice · 4 practice intro · 5 the tour itself
-  const navRank = () => introOpen() ? (IN.at() === 0 ? -3 : IN.at() === 1 ? -2 : -1) : consentOpen() ? 0 : !gateOpen() ? 5 : gateVis("gateOverview") ? 1 : gateVis("gateChill") ? 4
-    : gateVis("gateNotes") ? 4 : gateVis("gateStage2") ? 5 : gateVis("gatePractice") ? 3 : 2;
+  // 0 consent · 1 device check (and download) · 2 talk practice · 3 "How the tour works" · 4 practice intro · 5 the tour itself
+  const navRank = () => introOpen() ? (IN.at() === 0 ? -3 : IN.at() === 1 ? -2 : -1) : consentOpen() ? 0 : !gateOpen() ? 5 : gateVis("gateOverview") ? 3 : gateVis("gateChill") ? 4
+    : gateVis("gateNotes") ? 4 : gateVis("gateStage2") ? 5 : gateVis("gatePractice") ? 2 : 1;
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   async function skipUntil(ok) {
     for (let i = 0; i < 24 && !ok(); i++) { await nextStep(); await pause(250); }
@@ -1953,9 +1986,8 @@
       { key: "pre1", label: "Pre-survey 1: About you", rank: -2, on: intro },
       { key: "pre2", label: "Pre-survey 2: I see myself as…", rank: -1, on: intro },
       { key: "consent", label: "Consent", rank: 0, on: !!$("consentGate") && !DEPLOY },
-      { key: "overview", label: "Overview", rank: 1, on: true },
-      { key: "check", label: "Device check", rank: 2, on: IS_M },
-      { key: "talk", label: "Talk-button practice", rank: 3, on: IS_M && INPUT_MODE === "voice" },
+      { key: "check", label: "Device check", rank: 1, on: IS_M },
+      { key: "overview", label: "How the tour works", rank: 3, on: true },
       { key: "intro", label: "Practice intro card", rank: 4, on: S.practice.size > 0 }].filter((t) => t.on);
     const firstMain = S.seq.findIndex((n) => !isPractice(n));
     let no = 0;
@@ -2143,7 +2175,7 @@
         setTimeout(() => jumpTo(bmFind(key)), 600);
       }
     }
-    introGate(() => consentGate(() => showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); })));
+    resumeInit(); introGate(() => consentGate(() => showOverview(() => { if (IS_M) runStartGate(); else chillIntro(() => { $("startGate").classList.remove("show"); if (!S._voiceStarted) { S._voiceStarted = true; startVoice(true); } }); })));
   })();
 
   // ---------------------------------------------------------------- study overview + pre-survey (first screens)
@@ -2153,12 +2185,138 @@
   // Saved on each part (/save_pre_survey). ?intro=0 skips both screens (testing).
   const introOpen = () => { const g = $("introGate"); return !!(g && g.classList.contains("show")); };
   const IN = { skip: null, back: null, at: () => 0, reopen: null, resume: null };   // what the admin Skip / Back buttons do while these screens are open
+  // ---------------------------------------------------------------- coming back under the same name
+  // The server tells what the visitor's last session was (app.py /resume_check); after the study overview and the
+  // microphone check one card offers what fits (resumeOffer, called by introGate):
+  //   stopped before the practice stop  -> "continue where you left off": this page takes over that session's id
+  //                                        (adopt) and does not ask again what is saved (pre-survey, consent);
+  //   stopped in the practice or tour   -> "start again from the practice session": this (new) session takes over
+  //                                        the old one's pre-survey and consent (/resume_restart); the tour is new;
+  //   tour done, post-survey not        -> "continue the post-survey": that session's id, straight to the survey
+  //                                        with the answers saved so far.
+  // "Start over" on any of them = a new session from the first card, as before. Nothing is sent to the server
+  // under the new id until the visitor has decided (LOG.hold).
+  const RES = { state: null, pending: null };
+  function resumeInit() {
+    const q = new URLSearchParams(location.search);
+    if (!LOG.on || DEPLOY || !$("introGate") || q.get("intro") === "0" || q.get("goto") || q.get("resume") === "0") return;
+    LOG.hold = true;
+    RES.pending = Promise.race([
+      fetch("/resume_check", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: MODE, user_name: window.APP.rater, episode_id: SESSION_ID }) })
+        .then((r) => r.json()).then((d) => (d && d.ok && d.resume) || null).catch(() => null),
+      new Promise((r) => setTimeout(() => r(null), 5000)),
+    ]);
+  }
+  function adopt(st) {   // go on in the earlier session: its id, and the log continues after what is saved
+    SESSION_ID = st.episode_id; LOG.baseE = st.n_events; LOG.baseM = st.n_messages;
+    RES.state = st; if (st.full_name) S.fullName = st.full_name;
+  }
+  // then(skipPre): skipPre = the pre-survey is already saved for the session that goes on.
+  async function resumeOffer(then) {
+    const st = RES.pending ? await RES.pending : null;
+    RES.pending = null;
+    const fresh = () => { LOG.hold = false; then(false); };
+    if (!st) { fresh(); return; }
+    const TEXT = {
+      before_practice: ["You started this session earlier (last activity " + st.last_at + ") and stopped before the practice. " +
+        (st.consent_done ? "Your pre-survey and consent form are saved." : "Your pre-survey is saved.") + " Do you want to continue where you left off?",
+        "Continue where I left off"],
+      tour: ["You started the tour earlier (last activity " + st.last_at + ") and it stopped part-way. Do you want to start again from the practice session? " +
+        "Your pre-survey and consent form are saved, so you will not fill them in again.", "Start again from the practice"],
+      post_survey: ["You finished the tour earlier (last activity " + st.last_at + ") but not the post-survey. Do you want to continue the post-survey?",
+        "Continue the post-survey"],
+    }[st.kind];
+    if (!TEXT) { fresh(); return; }
+    const g = document.createElement("div"); g.id = "resumeGate"; g.className = "gate show"; g.style.zIndex = "60000"; g.setAttribute("role", "dialog"); g.setAttribute("aria-modal", "true");
+    const card = document.createElement("div"); card.className = "gate-card";
+    const title = document.createElement("div"); title.className = "gate-title"; title.textContent = "Welcome back";
+    const sub = document.createElement("div"); sub.className = "gate-sub"; sub.style.marginBottom = "18px"; sub.textContent = TEXT[0];
+    const yes = document.createElement("button"); yes.type = "button"; yes.className = "gate-go"; yes.id = "rsGo"; yes.textContent = TEXT[1];
+    const no = document.createElement("button"); no.type = "button"; no.className = "cn-back"; no.id = "rsNew"; no.textContent = "Start over from the beginning";
+    no.style.cssText = "width:100%;margin-top:10px;padding:12px 18px";
+    const err = document.createElement("div"); err.className = "cn-err"; err.setAttribute("role", "alert");
+    card.append(title, sub, yes, no, err); g.appendChild(card); document.body.appendChild(g);
+    logEv("resume", { k: "offered", kind: st.kind, from: st.episode_id, from_screen: st.last_screen });
+    no.onclick = () => { g.remove(); logEv("resume", { k: "declined", kind: st.kind }); dbg("resume: declined (" + st.kind + ")"); fresh(); };
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true; err.textContent = "";
+      if (st.kind === "tour") {
+        const r = await fetch("/resume_restart", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: MODE, user_name: window.APP.rater, episode_id: SESSION_ID, from: st.episode_id }) })
+          .then((x) => x.json()).catch(() => null);
+        if (!r || !r.ok) { err.textContent = "Could not load your earlier session. Please try again, or start over."; yes.disabled = no.disabled = false; return; }
+        RES.state = { kind: "tour", pre_done: !!r.pre_done, consent_done: !!r.consent_done };
+        if (r.full_name) S.fullName = r.full_name;
+        LOG.hold = false; g.remove();
+        logEv("resume", { k: "restart_from_practice", from: st.episode_id, pre_done: !!r.pre_done, consent_done: !!r.consent_done });
+        dbg("resume: new session from the practice, pre-survey and consent taken over from " + st.episode_id.slice(0, 8));
+        then(!!r.pre_done);
+        return;
+      }
+      adopt(st); LOG.hold = false; g.remove();
+      logEv("resume", { k: st.kind === "post_survey" ? "post_survey" : "continued", pre_done: st.pre_done, consent_done: st.consent_done, from_screen: st.last_screen });
+      dbg("resume: going on in session " + st.episode_id.slice(0, 8) + " (" + st.kind + ")");
+      if (st.kind !== "post_survey") { then(!!st.pre_done); return; }
+      // straight to the post-survey of that session: its choices fill the persona table, the saved answers the boxes
+      ["introGate", "consentGate", "startGate", "rotateGate"].forEach((id) => { if ($(id)) $(id).classList.remove("show"); });
+      S.choices = Object.assign({}, st.choices || {}); S.tourOver = true; _ended = true;
+      if (_limitTimer) { clearInterval(_limitTimer); _limitTimer = null; }
+      postSurvey(showThanks, st.ended_early ? "The tour stopped before the last stop." : undefined);
+      (st.post_answers || []).forEach((a) => {
+        const q = document.querySelector('#surveyGate .ps-q[data-key="' + String(a.key || "").replace(/[^A-Za-z0-9_]/g, "") + '"]');
+        const ta = q && q.querySelector("textarea");
+        if (ta && a.answer) { ta.value = a.answer; ta.dispatchEvent(new Event("input", { bubbles: true })); }
+      });
+      if (PS.show && st.post_part > 1) PS.show(st.post_part - 1);
+    };
+  }
+  // The talk-button practice, moved to right after the study overview (card #inMic; 2026-12-16: a visitor's
+  // microphone was allowed but gave no sound, and that was only found at the practice, after the surveys).
+  // Same card, steps and check as before (setupPractice). It is the only talk-button practice of the session: the
+  // old card after the download is not shown any more (runStartGate). Links without the study overview (?intro=0)
+  // get this card too (introGate).
+  // Blocked or silent -> the list of things to check (#mcHelp).
+  function micCard(onNext) {
+    setupPractice(() => { S._talkPracticed = true; $("mcGo").disabled = false; $("mcHelp").style.display = "none"; logEv("mic", { k: "ok" }); },
+      { btn: "mcBtn", label: "mcLabel", result: "mcResult", play: "mcPlay", icon: "mcIcon", steps: ["mcS1", "mcS2", "mcS3"] },
+      (why, voiced) => { if (why !== "quick") $("mcHelp").style.display = ""; logEv("mic", { k: why, voiced_ms: Math.round(voiced || 0) }); });
+    $("mcGo").onclick = () => { if (!$("mcGo").disabled) { try { stopPractice(); } catch (e) {} onNext(); } };
+    return { enter: () => {}, leave: () => { try { stopPractice(); } catch (e) {} } };
+  }
   function introGate(next) {
     const g = $("introGate");
-    if (!g || DEPLOY || new URLSearchParams(location.search).get("intro") === "0") { next(); return; }
-    const cards = ["inOverview", "inPre1", "inPre2"];
+    if (!g || DEPLOY) { next(); return; }
+    if (new URLSearchParams(location.search).get("intro") === "0") {
+      // A link that leaves out the study overview and the pre-survey: a voice session still starts with the
+      // talk-button practice (there is no other one), unless ?miccheck=0.
+      if (INPUT_MODE !== "voice" || !$("inMic") || new URLSearchParams(location.search).get("miccheck") === "0") { next(); return; }
+      ["inOverview", "inPre1", "inPre2"].forEach((c) => { $(c).style.display = "none"; });
+      $("inMic").style.display = ""; $("mcBack").style.display = "none";
+      const m = micCard(() => { g.classList.remove("show"); next(); });
+      IN.skip = () => { m.leave(); g.classList.remove("show"); next(); };
+      IN.back = () => {}; IN.at = () => 0;
+      g.classList.add("show");
+      return;
+    }
+    // Voice sessions: the microphone check comes right after the study overview (micCard). ?miccheck=0 leaves it out.
+    const withMic = INPUT_MODE === "voice" && !!$("inMic") && new URLSearchParams(location.search).get("miccheck") !== "0";
+    const cards = withMic ? ["inOverview", "inMic", "inPre1", "inPre2"] : ["inOverview", "inPre1", "inPre2"];
+    const off = cards.length - 3, ix = (id) => cards.indexOf(id);   // off = cards before the pre-survey beyond the overview
     let at = 0;
-    const show = (i) => { at = i; cards.forEach((c, j) => { $(c).style.display = j === i ? "" : "none"; }); g.scrollTop = 0; };
+    // After the overview (and the microphone check): a visitor who comes back is asked how to go on (resumeOffer).
+    const afterMic = () => resumeOffer((skipPre) => {
+      if (!skipPre) { show(ix("inPre1")); return; }
+      dbg("resume: pre-survey already saved -> skipped");
+      if (mic) mic.leave();
+      g.classList.remove("show"); next();
+    });
+    const mic = withMic ? micCard(afterMic) : null;
+    if (!withMic && $("inMic")) $("inMic").style.display = "none";
+    const show = (i) => {
+      at = i; cards.forEach((c, j) => { $(c).style.display = j === i ? "" : "none"; }); g.scrollTop = 0;
+      if (mic) { if (cards[i] === "inMic") mic.enter(); else mic.leave(); }
+    };
     if (realTotal()) $("inTourD").textContent = "Visit " + realTotal() + " stops with the robot";
     $("pqName").value = (window.APP && window.APP.rater) || "";   // already given on the start page; can be corrected here
     const vals = {};
@@ -2211,7 +2369,7 @@
     let queue = Promise.resolve();
     const save = (completed) => (queue = queue.catch(() => {}).then(() => fetch("/save_pre_survey", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "research", episode_id: SESSION_ID, user_name: window.APP.rater, completed, answers: answers() }),
+      body: JSON.stringify({ mode: MODE, episode_id: SESSION_ID, user_name: window.APP.rater, completed, answers: answers() }),
     }).then((x) => x.json()).then((r) => { if (!r || !r.ok) throw new Error((r && r.error) || "save failed"); })));
     let busy = false;
     const finish = async (force) => {
@@ -2229,15 +2387,16 @@
         $("in2Err").textContent = "Could not save your answers. Please try again.";
       } finally { busy = false; $("in2Go").disabled = false; }
     };
-    $("inGo").onclick = () => show(1);
-    $("in1Back").onclick = () => show(0);
-    $("in1Go").onclick = () => { if (check("inPre1", "in1Err")) { save(false).catch((e) => console.error("[pre-survey]", e)); show(2); } };
-    $("in2Back").onclick = () => show(1);
+    $("inGo").onclick = () => { if (withMic) show(1); else afterMic(); };
+    $("in1Back").onclick = () => show(ix("inPre1") - 1);
+    $("in1Go").onclick = () => { if (check("inPre1", "in1Err")) { save(false).catch((e) => console.error("[pre-survey]", e)); show(ix("inPre2")); } };
+    $("in2Back").onclick = () => show(ix("inPre1"));
     $("in2Go").onclick = () => { if (check("inPre2", "in2Err")) finish(false); };
-    IN.skip = () => { if (at < 2) show(at + 1); else finish(true); };
+    if ($("mcBack")) $("mcBack").onclick = () => show(0);
+    IN.skip = () => { if (at < cards.length - 1) show(at + 1); else finish(true); };
     IN.back = () => { if (at > 0) show(at - 1); };
-    IN.at = () => at;
-    IN.reopen = (then) => { IN.resume = then; show(2); g.classList.add("show"); };   // Back on the first consent screen
+    IN.at = () => (at <= off ? 0 : at - off);   // 0 overview (and the microphone check), 1 and 2 the two pre-survey cards
+    IN.reopen = (then) => { IN.resume = then; show(ix("inPre2")); g.classList.add("show"); };   // Back on the first consent screen
     show(0);
     g.classList.add("show");
     dbg("study overview shown");
@@ -2250,6 +2409,7 @@
   const consentOpen = () => { const g = $("consentGate"); return !!(g && g.classList.contains("show")); };
   const CN = { skip: null, back: null, reopen: null };   // what the admin Skip / Back buttons do while consent is open
   function consentGate(next) {
+    if (RES.state && RES.state.consent_done) { dbg("resume: consent already signed -> skipped"); next(); return; }
     const g = $("consentGate");
     const name = S.fullName || (window.APP && window.APP.rater) || "";   // the full name confirmed in the pre-survey, else the start-page name
     // Shown on every page load, also after a reload of a signed session (each load is a new session id).
@@ -2406,7 +2566,7 @@
     const upload = (q) => {
       const r = q._rec;
       const fd = new FormData();
-      fd.append("mode", "research"); fd.append("episode_id", SESSION_ID); fd.append("user_name", window.APP.rater || "");
+      fd.append("mode", MODE); fd.append("episode_id", SESSION_ID); fd.append("user_name", window.APP.rater || "");
       fd.append("key", q.dataset.key); fd.append("seconds", r.seconds.toFixed(2)); fd.append("file", r.blob, q.dataset.key + ".wav");
       r.state = "uploading"; paint(q);
       r.job = fetch("/save_survey_audio", { method: "POST", body: fd }).then((x) => x.json())
@@ -2521,6 +2681,27 @@
       close: () => { try { if (stream) stream.getTracks().forEach((t) => t.stop()); if (ctx) ctx.close(); } catch (e) {} },
     };
   }
+  // Evaluation Study: the cards and the post-survey do not speak of choosing a persona (the visitor never does).
+  // Done once, on the page as it is, so the Data Collection Study's page stays exactly as written in index.html.
+  (function evalTexts() {
+    if (!EVAL) return;
+    const set = (el, html) => { if (el) el.innerHTML = html; };
+    const flowItem = (card, word) => Array.from(document.querySelectorAll("#" + card + " .ov-list.flow li")).find((li) => (li.querySelector("b") || {}).textContent === word);
+    document.querySelectorAll(".st-flow .st-d").forEach((d) => { if (/two personas/.test(d.textContent)) d.textContent = "Try talking with the robot"; });
+    document.querySelectorAll("#gateOverview .ov-list li").forEach((li) => { if (/Robot personas/.test(li.textContent)) set(li, "<b>Practice stop</b>"); });
+    set(document.querySelector("#gateChill .gate-title"), "Practice stop");
+    const l1 = flowItem("gateChill", "Listen"); if (l1) set(l1.querySelector("span"), "Then the robot describes the spot.");
+    const c2 = flowItem("gateStage2", "Choose"); if (c2) c2.remove();
+    const l2 = flowItem("gateStage2", "Listen"); if (l2) set(l2.querySelector("span"), "Then the robot describes the spot.");
+    const g = $("surveyGate");
+    if (g) {
+      g.querySelectorAll(".ps-part").forEach((p) => {
+        if (p.dataset.title === "Robot personas") p.remove();   // the persona table and the three questions about the choices
+        const sub = p.querySelector(".cn-sub");
+        if (sub && /persona you chose/.test(sub.textContent)) sub.textContent = sub.textContent.replace(" in the robot persona you chose (A or B)", "");
+      });
+    }
+  })();
   function postSurvey(next, notice) {
     const g = $("surveyGate");
     if (!g || DEPLOY || new URLSearchParams(location.search).get("survey") === "0") { next(false); return; }
@@ -2535,8 +2716,8 @@
 
     $("psNote").textContent = notice || "";   // set when a limit ended the session early
     ["startGate", "rotateGate"].forEach((id) => { if ($(id)) $(id).classList.remove("show"); });   // a card may be open when a limit hits
-    const log = $("psLog"); log.textContent = "";
-    rows.forEach((r) => {
+    const log = $("psLog"); if (log) log.textContent = "";   // the persona table is not there in the Evaluation Study
+    if (log) rows.forEach((r) => {
       const li = document.createElement("li");
       const no = document.createElement("span"); no.className = "ps-no"; no.textContent = r.stop_id;
       const nm = document.createElement("span"); nm.className = "ps-name";
@@ -2548,7 +2729,7 @@
     const st = (k) => k + (k === 1 ? " stop" : " stops");
     // On the screen the letters are the ones the participant saw (AB_SWAP): sA / sB count by shown letter.
     const sA = AB_SWAP ? nB : nA, sB = AB_SWAP ? nA : nB;
-    $("psTally").textContent = "Persona A: " + st(sA) + " · Persona B: " + st(sB);
+    if ($("psTally")) $("psTally").textContent = "Persona A: " + st(sA) + " · Persona B: " + st(sB);
 
     const top = sA >= sB ? "A" : "B", k = Math.max(nA, nB);
     let q6 = "What made you prefer the persona you chose most often?";   // no choice on record
@@ -2556,8 +2737,8 @@
     else if (picked.length && Math.min(nA, nB) === 0) q6 = "You chose persona " + top + (picked.length === rows.length ? " at every stop"
       : picked.length === 1 ? " at the stop you visited" : " at all " + picked.length + " stops you visited") + ". What made you prefer it?";   // fewer stops: the tour ended early
     else if (picked.length) q6 = "You chose persona " + top + " at " + k + " of " + picked.length + " stops. What made you prefer it?";
-    $("psQ6").textContent = q6;
-    $("psQ7wrap").style.display = switched ? "" : "none";
+    if ($("psQ6")) $("psQ6").textContent = q6;   // not there in the Evaluation Study (evalTexts)
+    if ($("psQ7wrap")) $("psQ7wrap").style.display = switched ? "" : "none";
 
     const parts = Array.from(g.querySelectorAll(".ps-part"));
     const allQ = Array.from(g.querySelectorAll(".ps-q"));
@@ -2579,7 +2760,7 @@
     const post = (completed) => fetch("/save_post_survey", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        mode: "research", episode_id: SESSION_ID, user_name: window.APP.rater, modality: INPUT_MODE,
+        mode: MODE, episode_id: SESSION_ID, user_name: window.APP.rater, modality: INPUT_MODE,
         completed, part: at + 1, count_A: nA, count_B: nB, switched, ended_early: !!notice,
         choices: rows.map((r) => ({ stop_id: r.stop_id, stop_name: r.stop_name, label: r.label })),
         answers: allQ.map((q) => ({ key: q.dataset.key, shown: q.style.display !== "none",
@@ -2619,7 +2800,7 @@
   // ---------------------------------------------------------------- overview (first screen)
   // Shows the two stages before anything starts: the practice session (talk button + both robot
   // personas at the practice spot) and the main tour. ?overview=0 skips it.
-  const OV = { back: null, reopen: null };
+  const OV = { back: null, reopen: null, toChill: null };
   // Card shown once, right before the first main-tour stop: the order of every stop
   // (walk + small talk, choose a persona, listen, Q&A).
   // Resolves true when "Start main tour" is pressed, false when Back closes it.
@@ -2655,7 +2836,11 @@
     const g = $("startGate"), card = $("gateChill");
     if (!g || !card || !S.practice.size || new URLSearchParams(location.search).get("overview") === "0") { go(); return; }
     ["gateOverview", "gateCheck", "gateNet", "gatePractice"].forEach((id) => { if ($(id)) $(id).style.display = "none"; });
-    card.style.display = ""; card.scrollTop = 0;
+    // First the two-stage outline ("How the tour works", #gateOverview), then this practice intro card.
+    const ov = $("gateOverview"), showChill = () => { card.style.display = ""; card.scrollTop = 0; };
+    OV.toChill = () => { ov.style.display = "none"; dbg("overview passed"); showChill(); };
+    if (ov && S.seq.length) { card.style.display = "none"; ov.style.display = ""; ov.scrollTop = 0; $("ovGo").onclick = OV.toChill; }
+    else showChill();
     g.classList.add("show");
     // After the practice intro card comes "Before we start" (#gateNotes): how to take the conversation, and the
     // time limit of the session (the number is SESSION_MS, so the card cannot disagree with the timer).
@@ -2671,7 +2856,9 @@
   function showOverview(next) {
     const g = $("startGate"), card = $("gateOverview");
     if (!g || !card || !S.seq.length || new URLSearchParams(location.search).get("overview") === "0") { next(); return; }
-    $("ovCount").textContent = "· " + realTotal() + " stops";
+    const nStops = (k) => "· " + k + (k === 1 ? " stop" : " stops");   // the count is in the title line only; the line under it says what the stage is for
+    $("ovCount").textContent = nStops(realTotal());
+    if ($("ovCount1")) $("ovCount1").textContent = nStops(S.seq.filter(isPractice).length);
     $("s2Count").textContent = realTotal() + " stops";
     // Pictures of the stops (static/thumbs/<video id>.jpg, the last frame of each walk video): the practice spot
     // on the practice card, every main-tour stop on the Stage 2 card. A missing picture just leaves its name.
@@ -2689,33 +2876,14 @@
       $("chillThumb").appendChild(fig(n, "Practice"));
       if ($("chillNote")) $("chillNote").innerHTML = "The practice at " + placeTag(n) + " goes in this order.";
     });
-    if (INPUT_MODE !== "voice" || !IS_M) $("ovMic").style.display = "none";   // no talk-button practice there
-    else $("chillStep").textContent = "Practice 2 of 2";            // 1 of 2 is the talk-button practice
+    $("ovMic").style.display = "none";   // the talk-button practice is not part of Stage 1 any more (it comes first, micCard)
     if (!S.practice.size) $("ovSec1").style.display = "none";                  // deploy mode: no practice session
-    // Two pages: 1 = practice session, 2 = main tour. Deploy mode has no practice session: page 2 only.
-    const pages = [card];   // one page: both stages
-    let i = 0, passed = false, started = false;
-    const show = () => {
-      card.scrollTop = 0;
-    };
-    $("gateCheck").style.display = "none";
-    card.style.display = "";
-    g.classList.add("show");
-    show();
-    $("ovGo").addEventListener("click", () => {
-      if (passed) return;
-      if (i < pages.length - 1) { i += 1; show(); return; }
-      passed = true;
-      card.style.display = "none";
-      dbg("overview passed");
-      if (IS_M) $("gateCheck").style.display = ""; else g.classList.remove("show");
-      if (!started || !IS_M) { started = true; next(); }   // phone set-up (runStartGate) runs once, also after a Back
-    });
-    OV.back = () => { if (i > 0) { i -= 1; show(); } };
-    OV.reopen = () => {            // Back from the mic check
-      passed = false; i = pages.length - 1;
-      $("gateCheck").style.display = "none"; card.style.display = ""; show();
-    };
+    // 2026-12-16: the card itself ("How the tour works") is shown later, right before the practice intro card
+    // (chillIntro). Here only its contents are set up, and the device check follows at once.
+    card.style.display = "none";
+    if (IS_M) { $("gateCheck").style.display = ""; g.classList.add("show"); }
+    dbg("overview: set up (shown before the practice intro)");
+    next();
   }
 
   // ---------------------------------------------------------------- phone gates
@@ -2736,19 +2904,23 @@
     try { PR.ctx && PR.ctx.close(); } catch (_) {}
     PR.stream = PR.ctx = PR.an = null; PR.on = false;
   }
-  function setupPractice(onSuccess) {
-    const btn = $("prBtn"), label = $("prLabel"), result = $("prResult"), play = $("prPlay"), stage = btn.closest(".pr-stage");
-    const steps = [$("prS1"), $("prS2"), $("prS3")];
+  // ids: the elements of the card it runs on (default: the talk-button practice #gatePractice; the microphone check
+  // card #inMic passes its own). onFail(why, voicedMs): "blocked", "quick" (tapped twice at once) or "silent".
+  function setupPractice(onSuccess, ids, onFail) {
+    ids = ids || { btn: "prBtn", label: "prLabel", result: "prResult", play: "prPlay", icon: "prIcon", steps: ["prS1", "prS2", "prS3"] };
+    const fail = onFail || (() => {});
+    const btn = $(ids.btn), label = $(ids.label), result = $(ids.result), play = $(ids.play), stage = btn.closest(".pr-stage");
+    const steps = ids.steps.map((x) => $(x));
     const mark = (n) => steps.forEach((li, i) => { li.classList.toggle("pr-done", i < n); li.classList.toggle("pr-now", i === n); });
     const view = (state, text) => { stage.dataset.state = state; label.textContent = text;
-      $("prIcon").innerHTML = state === "listening" ? STOP_SVG : MIC_SVG; };
+      $(ids.icon).innerHTML = state === "listening" ? STOP_SVG : MIC_SVG; };
     view("idle", "Tap to talk"); mark(0);
 
     async function start() {
       result.textContent = ""; result.className = "pr-result"; play.style.display = "none";
       try {
         PR.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      } catch (e) { result.textContent = "Microphone is blocked. Allow it in your browser settings."; result.className = "pr-result bad"; return; }
+      } catch (e) { result.textContent = "Microphone is blocked. Allow it in your browser settings."; result.className = "pr-result bad"; fail("blocked", 0); return; }
       const AC = window.AudioContext || window.webkitAudioContext;
       PR.ctx = new AC(); PR.an = PR.ctx.createAnalyser(); PR.an.fftSize = 512;
       PR.ctx.createMediaStreamSource(PR.stream).connect(PR.an); PR.buf = new Uint8Array(PR.an.fftSize);
@@ -2786,10 +2958,10 @@
       dbg("practice: held " + Math.round(held) + "ms, voiced " + Math.round(voiced) + "ms" + (timedOut ? " (timeout)" : ""));
       if (held < 600) {
         view("idle", "Tap to talk"); mark(0);
-        result.textContent = "That was very quick. Tap once, speak, then tap again."; result.className = "pr-result bad";
+        result.textContent = "That was very quick. Tap once, speak, then tap again."; result.className = "pr-result bad"; fail("quick", voiced);
       } else if (voiced < 400) {
         view("idle", "Tap to try again"); mark(0);
-        result.textContent = "We couldn't hear you. Speak a little louder and closer to the mic."; result.className = "pr-result bad";
+        result.textContent = "We couldn't hear you. Speak a little louder and closer to the mic."; result.className = "pr-result bad"; fail("silent", voiced);
       } else {
         view("done", "Nice! Tap to practice again"); mark(3);
         result.textContent = timedOut
@@ -2807,10 +2979,12 @@
     if (!g) { startVoice(true); return; }
     const needMic = INPUT_MODE === "voice";
     // Practice step (voice mode): learn tap-to-talk / tap-to-send before the tour. ?practice=0 skips it.
-    const needPractice = needMic && new URLSearchParams(location.search).get("practice") !== "0";
+    // The talk-button practice is the card right after the study overview (#inMic, micCard), also on links that
+    // leave the overview out (introGate). The old card after the download (#gatePractice, "Stage 1 - Practice
+    // 1 of 2") is no longer shown, so Stage 1 is the practice stop alone.
+    const needPractice = false;
     let micOK = !needMic, started = false, pausedByRotate = false, practiceOK = false;
     if (!needMic) $("gateMic").style.display = "none";
-    if (!needPractice) $("gateStep1").style.display = "none";
     $("gateGo").textContent = NET_SCREEN ? "Next →" : needPractice ? "Next: practice →" : "Start tour";
 
     const render = () => {
@@ -2896,7 +3070,7 @@
       $("gateCheck").style.display = "none"; card.style.display = "";
       $("netAgain").style.display = "none"; $("netChoice").style.display = "none";
       $("netGo").style.display = ""; $("netGo").disabled = true;
-      $("netGo").textContent = needPractice ? "Next: practice →" : "Start tour";
+      $("netGo").textContent = needPractice ? "Next: practice →" : "Next →";
       $("netGo").onclick = () => { if (!$("netGo").disabled) pass(!ready ? "skipped" : early ? "ready on arrival" : "waited"); };
       const mins = (s) => (s < 50 ? "less than a minute" : "about " + Math.max(1, Math.round(s / 60)) + " min");
       const update = () => {

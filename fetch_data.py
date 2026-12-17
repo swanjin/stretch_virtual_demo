@@ -74,15 +74,20 @@ def _keep_transcripts(old: bytes, new: bytes) -> bytes:
         return new
 
 
-def fetch(url: str, key: str, out: Path, what: str) -> dict:
-    """One download + merge. Returns counts: new, changed, same, kept (not replaced), files (on server)."""
+def fetch(url: str, key: str, out: Path, what: str, study: str = "") -> dict:
+    """One download + merge. Returns counts: new, changed, same, kept (not replaced), files (on server).
+    study "evaluation" = the Evaluation Study's data (server folder data/evaluation); "" = the Data Collection Study.
+    The two are never unpacked into the same folder: the server names the study it sent, and a server that does
+    not know about studies yet (it would send the collection data) is refused."""
     out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     zip_path = out / "_download.zip.part"
     req = urllib.request.Request(url.rstrip("/") + "/admin/export",
-                                 data=urllib.parse.urlencode({"what": what}).encode(),
+                                 data=urllib.parse.urlencode({"what": what, **({"study": study} if study else {})}).encode(),
                                  headers={"X-Admin-Key": key}, method="POST")
     with urllib.request.urlopen(req, timeout=1800) as r, open(zip_path, "wb") as f:
+        if study and r.headers.get("X-Study") != study:
+            raise OSError(f"the server did not send the {study} study (it answered for {r.headers.get('X-Study') or 'an older version'})")
         while chunk := r.read(1 << 20):
             f.write(chunk)
 
@@ -144,7 +149,8 @@ def fetch(url: str, key: str, out: Path, what: str) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("url", nargs="?", help="address of the server; default: the one in deploy/server.local.json")
-    ap.add_argument("--out", default=str(HERE / "data" / "remote"), help="folder to unpack into (default: data/remote)")
+    ap.add_argument("--study", default="", choices=["", "evaluation"], help="evaluation = the Evaluation Study's data (unpacked into data/remote_evaluation)")
+    ap.add_argument("--out", default="", help="folder to unpack into (default: data/remote, or data/remote_evaluation with --study evaluation)")
     ap.add_argument("--what", default="sessions,raw,survey_audio,consents,participants",
                     help="comma-separated: sessions, raw, survey_audio, consents, participants")
     ap.add_argument("--watch", type=int, default=0, metavar="SECONDS", help="keep running and download again every SECONDS (min 20)")
@@ -160,11 +166,11 @@ def main() -> int:
         return 1
     same = not a.url or urllib.parse.urlparse(a.url).hostname == local.get("host")   # the stored key is for that server only
     key = (local.get("admin_key") if same else None) or os.environ.get("ADMIN_KEY") or getpass.getpass("ADMIN_KEY: ")
-    out = Path(a.out)
+    out = Path(a.out) if a.out else HERE / "data" / ("remote_evaluation" if a.study == "evaluation" else "remote")
 
     def once() -> int:
         try:
-            c = fetch(url, key, out, a.what)
+            c = fetch(url, key, out, a.what, a.study)
         except urllib.error.HTTPError as e:
             why = {403: "wrong ADMIN_KEY", 404: "ADMIN_KEY is not set on the server"}.get(e.code, str(e))
             print(f"Download failed: {why}", file=sys.stderr)

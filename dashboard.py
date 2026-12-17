@@ -39,9 +39,13 @@ import dash_extra   # noqa: E402
 import fetch_data   # noqa: E402
 
 app = Flask(__name__, static_folder=None)
-SETS = {"remote": HERE / "data" / "remote", "claude10": HERE / "data" / "claude_sim_20261209"}
+SETS = {"remote": HERE / "data" / "remote",                          # Data Collection Study (the visitor chooses the persona)
+        "evaluation": HERE / "data" / "remote_evaluation",           # Evaluation Study (the model chooses); its own server folder
+        "claude10": HERE / "data" / "claude_sim_20261209"}
 READONLY = {"claude10"}                                             # shown as computed; never rebuilt from the page
-BANNERS = {"claude10": "SIMULATED - not participants. 10 sessions played by two Claude agents each (robot, visitor); no OpenAI chat call. "
+BANNERS = {"evaluation": "EVALUATION STUDY - the robot used the persona the model predicted; the visitor did not choose. "
+                         "Where a chart says \"chose\" or \"choice\", read \"the persona the robot used\". Prediction accuracy does not apply here.",
+           "claude10": "SIMULATED - not participants. 10 sessions played by two Claude agents each (robot, visitor); no OpenAI chat call. "
                        "The visitor agent got gender and five trait levels only. Recompute is off for this set."}
 ST = {"fetch": {"enabled": True, "last_ok": None, "last_try": None, "error": None, "last_change": None, "every": 60},
       "pipeline": {"running": False, "step": "", "last_done": None, "error": None, "heavy_last": None},
@@ -119,6 +123,17 @@ def loop(every: int):
             pipeline(data, heavy=(sig != last_sig))
             if not ST["pipeline"]["error"]:
                 last_sig = sig
+        # Evaluation Study: same download, its own folder; tables and descriptive metrics only (no prediction test).
+        ev = SETS["evaluation"]
+        try:
+            if f["enabled"] and local.get("host") and local.get("admin_key"):
+                c2 = fetch_data.fetch(f"https://{local['host']}", local["admin_key"], ev, "sessions,raw,survey_audio,consents,participants", "evaluation")
+                if (ev / "sessions").exists() and (c2["new"] or c2["changed"] or first or not (ev / "analysis" / "results.json").exists()):
+                    pipeline(ev, heavy=False)
+        except Exception as e:
+            ST["eval_fetch_error"] = f"{type(e).__name__}: {e}"[:300]
+        else:
+            ST["eval_fetch_error"] = None
         first = False
         time.sleep(every)
 
@@ -200,7 +215,7 @@ def state():
         name = "remote"
     return jsonify({"data": name, "simulated": name == "sim", "banner": BANNERS.get(name), "readonly": name in READONLY,
                     "now": now(), "n_stops": N_STOPS,
-                    "fetch": ST["fetch"] if name == "remote" else None, "pipeline": ST["pipeline"], "llm": ST["llm"],
+                    "fetch": ST["fetch"] if name in ("remote", "evaluation") else None, "eval_fetch_error": ST.get("eval_fetch_error"), "pipeline": ST["pipeline"], "llm": ST["llm"],
                     "sessions": session_rows(data, all_as_people=name in READONLY), "results": results,
                     "extra": _extra(data, name in READONLY),   # Time / Tokens / Pre-survey tabs (dash_extra.py)
                     "sim_rules": json.loads(truth.read_text(encoding="utf-8")).get("note") if truth.exists() else None,

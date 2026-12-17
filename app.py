@@ -98,7 +98,47 @@ def _no_cache_static(resp):
 # data/raw/<session>.jsonl: one line per request with the arrival time and the route. Lines are only
 # ever added. The session file under data/sessions/ is built from the same requests, so if that file is
 # ever damaged or a save route has a bug, the session can be rebuilt from these lines.
-RAW_DIR = DATA_DIR / "raw"
+
+# Two studies share this app and keep their data apart (2026-12-16):
+#   "collection"  Data Collection Study: the visitor chooses the persona at every stop. Data in data/ as before.
+#                 (Until v106 the page called this mode "research"; that name is still accepted, see _study_name.)
+#   "evaluation"  Evaluation Study: the robot uses the persona the model predicts from the walking talk; there is
+#                 no choice box. Data in data/evaluation/ with the same sub-folders and its own IDs (E001, ...).
+# The page says which study a request belongs to (header X-Study, or "mode" in the body / form / query); every
+# path below is taken from study_dir(), so a request of one study cannot write into the other's folder.
+import contextvars
+STUDIES = {"collection": "", "evaluation": "evaluation"}      # mode of the page -> sub-folder of data/
+STUDY_ID_PREFIX = {"collection": "P", "evaluation": "E"}
+_STUDY = contextvars.ContextVar("study", default="collection")
+
+
+def _study_name(mode):
+    """The study a "mode" value names: "collection" or "evaluation"; None for anything else (e.g. "deploy").
+    Nothing given = "collection"; so is "research", the old name that pages loaded before v107 still send."""
+    m = str(mode or "collection").strip().lower()
+    m = "collection" if m == "research" else m
+    return m if m in STUDIES else None
+
+
+def study_dir() -> Path:
+    sub = STUDIES.get(_STUDY.get(), "")
+    return DATA_DIR / sub if sub else DATA_DIR
+
+
+@app.before_request
+def _set_study():
+    """Set the study of this request. Always set (worker threads are reused), default "collection"."""
+    m = request.headers.get("X-Study") or request.args.get("study") or request.args.get("mode") or ""
+    if not m and request.method == "POST":
+        m = request.form.get("mode") or request.form.get("study") or ""
+        if not m:
+            body = request.get_json(silent=True)
+            m = body.get("mode") if isinstance(body, dict) else ""
+    _STUDY.set("evaluation" if isinstance(m, str) and m.lower() == "evaluation" else "collection")
+    return None
+
+
+def _raw_dir() -> Path: return study_dir() / "raw"
 _RAW_LOCK = threading.Lock()
 _RAW_ROUTES = {"/save_persona_datapoint", "/save_stop_rating", "/save_pre_survey", "/save_post_survey",
                "/save_session_log", "/save_survey_audio", "/save_consent"}
@@ -117,13 +157,13 @@ def _raw_log():
                 return None
             if request.path == "/save_consent":           # the signed PDF is stored as its own file
                 body = {k: body.get(k) for k in ("mode", "episode_id", "name", "date")}
-        if str(body.get("mode") or "research").lower() != "research" or not body.get("episode_id"):
+        if _study_name(body.get("mode")) is None or not body.get("episode_id"):
             return None
         line = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + f".{int(time.time() * 1000) % 1000:03d}Z",
                            "route": request.path, "body": body}, ensure_ascii=False)
         with _RAW_LOCK:
-            RAW_DIR.mkdir(parents=True, exist_ok=True)
-            with open(RAW_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', str(body['episode_id']))[:64] or 'unknown'}.jsonl",
+            _raw_dir().mkdir(parents=True, exist_ok=True)
+            with open(_raw_dir() / f"{re.sub(r'[^A-Za-z0-9_-]', '', str(body['episode_id']))[:64] or 'unknown'}.jsonl",
                       "a", encoding="utf-8") as f:
                 f.write(line + "\n")
                 f.flush()
@@ -148,8 +188,8 @@ def _note_usage(model, *, input=0, cached=0, output=0, searches=0):
                                                       "input": int(input or 0), "cached": int(cached or 0),
                                                       "output": int(output or 0), "searches": int(searches or 0)}})
         with _RAW_LOCK:
-            RAW_DIR.mkdir(parents=True, exist_ok=True)
-            with open(RAW_DIR / f"{ep}.jsonl", "a", encoding="utf-8") as f:
+            _raw_dir().mkdir(parents=True, exist_ok=True)
+            with open(_raw_dir() / f"{ep}.jsonl", "a", encoding="utf-8") as f:
                 f.write(line + "\n")
     except Exception as e:                                # outside a request, or the disk: never block the reply
         print(f"[usage] not logged: {e}", flush=True)
@@ -271,11 +311,15 @@ def _post_openai(url: str, body: dict, *, raw: bool = False):
 @app.route("/", methods=["GET"])
 def index():
     rater = request.args.get("rater", "").strip()
-    if not rater:
-        return render_template("index.html", start=True)
-    mode = "deploy" if request.args.get("mode") == "deploy" else "research"
+    if not rater:   # start page: the study is chosen first (or given in the link with ?mode=), then the name
+        asked = request.args.get("mode")
+        # The study choice is shown in admin mode only (?admin=1). Everyone else goes straight to the name and gets
+        # the Data Collection Study, unless the link names the study (?mode=evaluation).
+        sm = ("collection" if asked == "research" else asked) if asked in ("collection", "research", "evaluation", "deploy") else ""
+        return render_template("index.html", start=True, start_mode=sm or ("" if request.args.get("admin") == "1" else "collection"))
+    mode = request.args.get("mode") if request.args.get("mode") in ("deploy", "evaluation") else "collection"   # also ?mode=research (old name)
     swap = False
-    if mode == "research":
+    if mode == "collection":
         try:
             swap = _ab_swap(rater, request.args.get("swap"))
         except Exception as e:
@@ -736,8 +780,8 @@ def _session_locked(fn):
 @_session_locked
 def save_persona_datapoint():
     data = request.json or {}
-    if str(data.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "Datapoints are only saved in research mode."}, 403
+    if _study_name(data.get("mode")) is None:
+        return {"ok": False, "error": "Datapoints are only saved in a study session (mode collection or evaluation)."}, 403
     required = {"episode_id", "stop_id", "stop_name", "label"}
     missing = required - set(data)
     if missing:
@@ -753,6 +797,8 @@ def save_persona_datapoint():
                   "walk_turns": ({k: [str(x) for x in (data["walk_turns"].get(k) or []) if isinstance(x, str)] for k in ("past", "current")}
                                  if isinstance(data.get("walk_turns"), dict) else None),
                   "label": data["label"],
+                  # "chosen" by the visitor (Data Collection Study) or "predicted" by the model (Evaluation Study)
+                  "label_source": "predicted" if _STUDY.get() == "evaluation" else "chosen",
                   # what the predictor said at this stop (logged only; never shown or used in research mode)
                   "predicted_label": data.get("predicted_label") if data.get("predicted_label") in ("A", "B") else None,
                   "predicted": {k: v for k, v in (data.get("predicted") or {}).items()
@@ -767,7 +813,7 @@ def save_persona_datapoint():
         # no lost-update race. Aggregate later by reading all files in data/sessions/.
         ep_id = data["episode_id"]
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{safe_id}.json"
         ep = None
@@ -811,8 +857,8 @@ def save_stop_rating():
     """Interest / tiredness ratings asked before each persona box (practice stop included).
     Stored in the session file under "ratings", one entry per stop."""
     data = request.json or {}
-    if str(data.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "Ratings are only saved in research mode."}, 403
+    if _study_name(data.get("mode")) is None:
+        return {"ok": False, "error": "Ratings are only saved in a study session (mode collection or evaluation)."}, 403
     interest, fatigue = _likert(data.get("interest")), _likert(data.get("fatigue"))
     if not data.get("episode_id") or not data.get("stop_name") or interest is None or fatigue is None:
         return {"ok": False, "error": "Need episode_id, stop_name, interest (1-7) and fatigue (1-7)."}, 400
@@ -823,7 +869,7 @@ def save_stop_rating():
     try:
         ep_id = data["episode_id"]
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{safe_id}.json"
         ep = None
@@ -854,8 +900,8 @@ def save_pre_survey():
     true once every question was answered). The Big Five scores follow Gosling et al. (2003):
     each trait is the mean of one item and one reverse-scored item."""
     data = request.json or {}
-    if str(data.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "The pre-survey is only saved in research mode."}, 403
+    if _study_name(data.get("mode")) is None:
+        return {"ok": False, "error": "The pre-survey is only saved in a study session (mode collection or evaluation)."}, 403
     a = data.get("answers")
     if not data.get("episode_id") or not isinstance(a, dict):
         return {"ok": False, "error": "Need episode_id and answers."}, 400
@@ -888,7 +934,7 @@ def save_pre_survey():
     try:
         ep_id = data["episode_id"]
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{safe_id}.json"
         ep = None
@@ -915,8 +961,8 @@ def save_post_survey():
     was shown. Stored in the session file under "post_survey"; each save replaces the one before
     (the page saves on every part, "completed" is true only for the final Submit)."""
     data = request.json or {}
-    if str(data.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "The post-survey is only saved in research mode."}, 403
+    if _study_name(data.get("mode")) is None:
+        return {"ok": False, "error": "The post-survey is only saved in a study session (mode collection or evaluation)."}, 403
     if not data.get("episode_id") or not isinstance(data.get("answers"), list):
         return {"ok": False, "error": "Need episode_id and answers."}, 400
     created_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -935,7 +981,7 @@ def save_post_survey():
     try:
         ep_id = data["episode_id"]
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64] or "unknown"
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{safe_id}.json"
         ep = None
@@ -962,7 +1008,7 @@ def save_post_survey():
 # data/), and the session file gets ep["post_survey_audio"][key] = {file, seconds, stt_status,
 # transcript, ...}. Transcription is done by the STT sidecar (stt_server.py); while it is not running
 # the entry stays "pending" and is retried, so no recording is lost.
-SURVEY_AUDIO_DIR = DATA_DIR / "survey_audio"
+def _audio_dir() -> Path: return study_dir() / "survey_audio"
 STT_URL = os.environ.get("STT_URL", "http://127.0.0.1:5006")
 # STT_URL=off (a server without a GPU): recordings are only stored, as "pending". They are downloaded
 # with fetch_data.py and transcribed on the lab machine with stt_batch.py.
@@ -991,15 +1037,15 @@ def _safe_ep(ep_id) -> str:
 # The ID goes into the session file ("participant_id"); the name -> ID table is kept apart from the
 # session files in data/participants/registry.json. The same name (case and spacing ignored) gets the
 # same ID again. Test names (zz...) and unnamed sessions get no ID.
-PARTICIPANT_FILE = DATA_DIR / "participants" / "registry.json"
+def _pfile() -> Path: return study_dir() / "participants" / "registry.json"
 _PID_LOCK = threading.Lock()
 
 
 def _known_id_key(key):
     """A participant ID typed in place of the name ("P002", e.g. in a link for a second session, so that the link
     carries no name) stands for the person who already has that ID: returns that person's registry key, else key."""
-    if re.fullmatch(r"p\d{3,}", key or "") and PARTICIPANT_FILE.exists():
-        for p in json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", []):
+    if re.fullmatch(r"[pe]\d{3,}", key or "") and _pfile().exists():
+        for p in json.loads(_pfile().read_text(encoding="utf-8")).get("people", []):
             if str(p.get("participant_id") or "").lower() == key:
                 return p.get("key") or key
     return key
@@ -1012,28 +1058,29 @@ def _participant_id(name, ep_id):
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     with _PID_LOCK:
         reg = {"people": []}
-        if PARTICIPANT_FILE.exists():
-            reg = json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8"))   # unreadable: raise, never renumber
+        if _pfile().exists():
+            reg = json.loads(_pfile().read_text(encoding="utf-8"))   # unreadable: raise, never renumber
         people = reg.setdefault("people", [])
         me = next((p for p in people if p.get("key") == key), None)
         if me is None:
-            given = re.fullmatch(r"p(\d{3})", key)                # the researcher typed an ID as the name
+            pre = STUDY_ID_PREFIX.get(_STUDY.get(), "P")
+            given = re.fullmatch(pre.lower() + r"(\d{3})", key)   # the researcher typed an ID as the name
             used = {p.get("participant_id") for p in people}
             if given and key.upper() not in used:
                 pid = key.upper()
             else:
-                n = max([int(u[1:]) for u in used if u and re.fullmatch(r"P\d{3,}", u)] + [0]) + 1
-                pid = f"P{n:03d}"
+                n = max([int(u[1:]) for u in used if u and re.fullmatch(pre + r"\d{3,}", u)] + [0]) + 1
+                pid = f"{pre}{n:03d}"
             me = {"participant_id": pid, "key": key, "name": str(name).strip()[:120], "episodes": [], "created_at": now}
             people.append(me)
         if ep_id and str(ep_id) not in me["episodes"]:
             me["episodes"].append(str(ep_id))
         elif ep_id:
             return me["participant_id"]
-        PARTICIPANT_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = PARTICIPANT_FILE.with_name(PARTICIPANT_FILE.name + ".part")
+        _pfile().parent.mkdir(parents=True, exist_ok=True)
+        tmp = _pfile().with_name(_pfile().name + ".part")
         tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
-        _replace(tmp, PARTICIPANT_FILE)
+        _replace(tmp, _pfile())
         return me["participant_id"]
 
 
@@ -1045,7 +1092,7 @@ def _participant_id(name, ep_id):
 # order that fewer people have had so far (a tie: standard), so the two stay balanced; people already in the
 # registry without an entry here count as standard. Kept by name in data/participants/ab_order.json; the
 # session file gets "ab_order". Test names (zz...) are not counted: standard unless the URL has ?swap=1.
-AB_ORDER_FILE = DATA_DIR / "participants" / "ab_order.json"
+def _abfile() -> Path: return study_dir() / "participants" / "ab_order.json"
 
 
 def _name_key(name):
@@ -1058,23 +1105,23 @@ def _ab_swap(name, forced=None, assign=True):
         return str(forced or "") == "1"
     with _PID_LOCK:
         orders = {}
-        if AB_ORDER_FILE.exists():
-            orders = json.loads(AB_ORDER_FILE.read_text(encoding="utf-8")).get("people", {})
+        if _abfile().exists():
+            orders = json.loads(_abfile().read_text(encoding="utf-8")).get("people", {})
         if key in orders:
             return bool(orders[key].get("swap"))
         if not assign:
             return False
         known = set()
-        if PARTICIPANT_FILE.exists():
-            known = {p.get("key") for p in json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", [])}
+        if _pfile().exists():
+            known = {p.get("key") for p in json.loads(_pfile().read_text(encoding="utf-8")).get("people", [])}
         swapped = sum(1 for v in orders.values() if v.get("swap"))
         standard = sum(1 for v in orders.values() if not v.get("swap")) + len(known - set(orders))
         swap = swapped < standard and key not in known   # someone who already took part without an entry ran the standard order
         orders[key] = {"swap": swap, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        AB_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = AB_ORDER_FILE.with_name(AB_ORDER_FILE.name + ".part")
+        _abfile().parent.mkdir(parents=True, exist_ok=True)
+        tmp = _abfile().with_name(_abfile().name + ".part")
         tmp.write_text(json.dumps({"people": orders}, ensure_ascii=False, indent=2), encoding="utf-8")
-        _replace(tmp, AB_ORDER_FILE)
+        _replace(tmp, _abfile())
         return swap
 
 
@@ -1088,6 +1135,9 @@ def _write_ep(path, ep):
                 ep["participant_id"] = pid
         except Exception as e:
             print(f"[participants] no ID assigned: {e}", flush=True)
+    if _STUDY.get() == "evaluation":
+        ep["study"] = "evaluation"      # the robot picked the persona: "label" of a stop is the persona it USED
+        ep.setdefault("ab_order", "none")   # no persona box in this study, so no left/right order
     if not ep.get("ab_order"):
         try:
             if _name_key(ep.get("user_name")).startswith("zz"):
@@ -1109,7 +1159,7 @@ def _write_ep(path, ep):
 def _edit_survey_audio(ep_id, fn, create=None):
     """Run fn(ep["post_survey_audio"]) on the session file under the session lock and write it back."""
     with _SESSION_LOCK:
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{_safe_ep(ep_id)}.json"
         ep = None
@@ -1165,13 +1215,13 @@ def _stt_start():
     _STT_STARTED.set()
     threading.Thread(target=_stt_worker, daemon=True).start()
     try:
-        for p in sorted((DATA_DIR / "sessions").glob("web_episodes_*.json")):
+        for p in sorted((study_dir() / "sessions").glob("web_episodes_*.json")):
             try:
                 ep = json.loads(p.read_text(encoding="utf-8"))
             except Exception:
                 continue
             for key, a in (ep.get("post_survey_audio") or {}).items():
-                wav = SURVEY_AUDIO_DIR / str(a.get("file", "")) if isinstance(a, dict) else None
+                wav = _audio_dir() / str(a.get("file", "")) if isinstance(a, dict) else None
                 if wav and a.get("stt_status") == "pending" and wav.is_file():
                     _STT_JOBS.put((ep.get("episode_id"), key, a.get("uploaded_at"), wav))
     except Exception as e:
@@ -1185,8 +1235,8 @@ def save_survey_audio():
     f = request.files.get("file")
     ep_id = request.form.get("episode_id", "")
     key = request.form.get("key", "")
-    if str(request.form.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "Recordings are only saved in research mode."}, 403
+    if _study_name(request.form.get("mode")) is None:
+        return {"ok": False, "error": "Recordings are only saved in a study session (mode collection or evaluation)."}, 403
     if not f or not ep_id or not re.fullmatch(r"[a-z0-9_]{1,40}", key):
         return {"ok": False, "error": "Need episode_id, key and file."}, 400
     blob = f.read(40 * 1024 * 1024 + 1)
@@ -1200,7 +1250,7 @@ def save_survey_audio():
         seconds = 0.0
     token = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + f"-{time.time_ns() % 1000000:06d}"
     try:
-        folder = SURVEY_AUDIO_DIR / _safe_ep(ep_id)
+        folder = _audio_dir() / _safe_ep(ep_id)
         folder.mkdir(parents=True, exist_ok=True)
         wav = folder / f"{key}.wav"
         tmp = folder / f"{key}.wav.part"
@@ -1234,8 +1284,8 @@ def save_session_log():
     lines after each A/B choice and at the last stop; "events" = screen changes, clicks, app markers, errors.
     The browser sends only new entries with the index they start at, so a repeated request changes nothing."""
     data = request.get_json(silent=True) or {}
-    if str(data.get("mode", "research")).lower() != "research":
-        return {"ok": False, "error": "The session log is only saved in research mode."}, 403
+    if _study_name(data.get("mode")) is None:
+        return {"ok": False, "error": "The session log is only saved in a study session (mode collection or evaluation)."}, 403
     msgs, evs = data.get("messages") or [], data.get("events") or []
     if not data.get("episode_id") or not isinstance(msgs, list) or not isinstance(evs, list):
         return {"ok": False, "error": "Need episode_id, messages and events."}, 400
@@ -1263,7 +1313,7 @@ def save_session_log():
         return {"ok": False, "error": "msg_from and ev_from must be numbers."}, 400
     try:
         ep_id = data["episode_id"]
-        sess_dir = DATA_DIR / "sessions"
+        sess_dir = study_dir() / "sessions"
         sess_dir.mkdir(exist_ok=True)
         path = sess_dir / f"web_episodes_{_safe_ep(ep_id)}.json"
         ep = None
@@ -1292,6 +1342,145 @@ def save_session_log():
     return {"ok": True, "messages": len(conv), "events": len(ev)}
 
 
+# ---------------------------------------------------------------------------
+# Coming back under the same name (or the same ID link) within RESUME_HOURS. After the study overview and the
+# microphone check the page asks /resume_check what the visitor's last session was, and offers one of three things:
+#   "before_practice"  it stopped before the practice stop began  -> go on where they left off: the SAME session
+#                      continues, the steps already done (pre-survey, consent) are not asked again;
+#   "tour"             it stopped during the practice stop or the main tour -> start again from the practice
+#                      session: a NEW session, which takes over the pre-survey and the signed consent of the old
+#                      one (/resume_restart), so only the tour is done again. The old session stays as it is;
+#   "post_survey"      the tour was finished but the post-survey was not -> go on with the post-survey in the SAME
+#                      session, with the answers saved so far.
+# A finished session (post-survey submitted) offers nothing: the visitor starts a new session, as before.
+# ---------------------------------------------------------------------------
+RESUME_HOURS = 24
+
+
+def _resume_state(ep: dict) -> dict:
+    """What is done in a session and which offer (kind) it allows; kind None = nothing saved in it yet."""
+    ep_id = str(ep.get("episode_id") or "")
+    events = [e for e in (ep.get("events") or []) if isinstance(e, dict)]
+    screens = [str(e.get("screen") or "") for e in events if e.get("type") == "screen"]
+    began = (any(x.startswith("tour:") for x in screens) or bool(ep.get("stops")) or bool(ep.get("ratings"))
+             or any(e.get("type") in ("choice", "assigned") or (e.get("type") == "walk" and e.get("k") in ("start", "end", "video_play"))
+                    for e in events))   # not the "walk" events of fetching videos ahead
+    pre, post = ep.get("pre_survey") or {}, ep.get("post_survey") or {}
+    tour_over = bool(post) or any(x.startswith("surveyGate") or x in ("thanksGate", "tour:ended") for x in screens)
+    signed = bool(ep_id) and _consent_dir().exists() and any(_consent_dir().glob(f"consent_*_{_safe_ep(ep_id)}.pdf"))
+    kind = ("complete" if post.get("completed") else "post_survey" if tour_over else "tour" if began
+            else "before_practice" if (pre.get("completed") or signed) else None)
+    st = {"episode_id": ep_id, "kind": kind, "pre_done": bool(pre.get("completed")), "consent_done": signed,
+          "full_name": str(pre.get("full_name") or "")[:80],   # the name confirmed in the pre-survey (printed on the consent form)
+          "n_events": len(ep.get("events") or []), "n_messages": len(ep.get("conversation") or []),
+          "last_screen": screens[-1] if screens else ""}
+    if kind == "post_survey":
+        st["choices"] = {str(x.get("stop_name")): x.get("label") for x in (ep.get("stops") or [])
+                         if isinstance(x, dict) and x.get("label") in ("A", "B")}
+        st["post_part"] = post.get("part") if isinstance(post.get("part"), int) else 1
+        st["post_answers"] = [{"key": a.get("key"), "answer": a.get("answer") or "", "has_audio": bool(a.get("has_audio"))}
+                              for a in (post.get("answers") or []) if isinstance(a, dict)]
+        st["ended_early"] = bool(post.get("ended_early"))
+    return st
+
+
+def _last_session(name, own: str = ""):
+    """(mtime, state) of the person's newest session within RESUME_HOURS that has something saved; None if none.
+    Sessions that only opened the page are passed over. `own` = the asking page's own session id, left out."""
+    key = _known_id_key(_name_key(name))
+    sess = study_dir() / "sessions"
+    if not key or not sess.exists():
+        return None
+    now, found = time.time(), []
+    for p in sess.glob("web_episodes_*.json"):
+        m = p.stat().st_mtime
+        if now - m > RESUME_HOURS * 3600:
+            continue
+        try:
+            ep = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        ep_id = _safe_ep(ep.get("episode_id") or "")
+        if ep_id and ep_id != own and not ep.get("superseded_by") and _known_id_key(_name_key(ep.get("user_name"))) == key:
+            found.append((m, ep))
+    for m, ep in sorted(found, key=lambda x: -x[0]):
+        st = _resume_state(ep)
+        if st["kind"]:
+            return m, st
+    return None
+
+
+@app.route("/resume_check", methods=["POST"])
+@_session_locked
+def resume_check():
+    """{"user_name", "episode_id" (this page's own id)} -> {"ok", "resume": state with "kind", or None}.
+    The study comes from the request, as for every save."""
+    data = request.get_json(silent=True) or {}
+    if _study_name(data.get("mode")) is None:
+        return {"ok": True, "resume": None}
+    try:
+        own = _safe_ep(data["episode_id"]) if data.get("episode_id") else ""   # _safe_ep("") is "unknown", not ""
+        last = _last_session(data.get("user_name"), own)
+        if not last or last[1]["kind"] == "complete":
+            return {"ok": True, "resume": None}
+        st = last[1]
+        st["last_at"] = _et_clock(last[0])
+        return {"ok": True, "resume": st}
+    except Exception as e:
+        print(f"[resume] check failed: {e}", flush=True)
+        return {"ok": True, "resume": None}
+
+
+@app.route("/resume_restart", methods=["POST"])
+@_session_locked
+def resume_restart():
+    """Start again from the practice session: {"user_name", "episode_id" (the new session), "from" (the old one)}.
+    The new session file gets the old one's pre-survey, and the signed consent is filed under the new id too.
+    The old session is kept and marked "superseded_by". -> {"ok", "pre_done", "consent_done", "full_name"}"""
+    data = request.get_json(silent=True) or {}
+    if _study_name(data.get("mode")) is None or not data.get("episode_id") or not data.get("from"):
+        return {"ok": False, "error": "Need episode_id and from."}, 400
+    try:
+        new_id, old_id = _safe_ep(data["episode_id"]), _safe_ep(data["from"])
+        last = _last_session(data.get("user_name"), new_id)
+        if not last or last[1]["episode_id"] != old_id or last[1]["kind"] != "tour":
+            return {"ok": False, "error": "That session cannot be started again."}, 409
+        sess = study_dir() / "sessions"
+        old_path, new_path = sess / f"web_episodes_{old_id}.json", sess / f"web_episodes_{new_id}.json"
+        old = json.loads(old_path.read_text(encoding="utf-8"))
+        ep = None
+        if new_path.exists():
+            try:
+                ep = json.loads(new_path.read_text(encoding="utf-8"))
+            except Exception:
+                ep = None
+        if not isinstance(ep, dict):
+            ep = {"episode_id": data["episode_id"], "user_name": data.get("user_name") or old.get("user_name"),
+                  "user_profile": "Collected from web UI session", "stops": []}
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ep["restarted_from"] = {"episode_id": old.get("episode_id"), "at": now, "last_screen": last[1]["last_screen"]}
+        if old.get("pre_survey"):
+            ep["pre_survey"] = json.loads(json.dumps(old["pre_survey"]))
+            ep["pre_survey"]["copied_from"] = old.get("episode_id")
+        signed = False
+        if _consent_dir().exists():
+            for f in sorted(_consent_dir().glob(f"consent_*_{old_id}.pdf")):
+                copy = f.with_name(f.name[: -len(f"{old_id}.pdf")] + f"{new_id}.pdf")
+                copy.write_bytes(f.read_bytes())
+                with (_consent_dir() / "index.jsonl").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"episode_id": data["episode_id"], "file": copy.name, "copied_from": old.get("episode_id"),
+                                         "saved_at_utc": now}, ensure_ascii=False) + "\n")
+                signed = True
+        _write_ep(new_path, ep)
+        old["superseded_by"] = {"episode_id": data["episode_id"], "at": now}
+        _write_ep(old_path, old)
+        return {"ok": True, "pre_done": bool((ep.get("pre_survey") or {}).get("completed")), "consent_done": signed,
+                "full_name": last[1]["full_name"]}
+    except Exception as e:
+        print(f"[resume] restart failed: {e}", flush=True)
+        return {"ok": False, "error": "restart failed"}, 500
+
+
 @app.route("/admin/export", methods=["POST"])
 def admin_export():
     if not ADMIN_KEY:
@@ -1304,13 +1493,14 @@ def admin_export():
     tmp.close()
     with _SESSION_LOCK, zipfile.ZipFile(tmp.name, "w", zipfile.ZIP_DEFLATED) as z:
         for sub in want:
-            base = DATA_DIR / sub
+            base = study_dir() / sub
             if base.is_dir():
                 for p in sorted(base.rglob("*")):
                     if p.is_file() and not p.name.endswith(".part"):
-                        z.write(p, p.relative_to(DATA_DIR).as_posix())
+                        z.write(p, p.relative_to(study_dir()).as_posix())
     name = "tour_data_" + time.strftime("%Y%m%d_%H%M%S", time.gmtime()) + ".zip"
     resp = send_file(tmp.name, mimetype="application/zip", as_attachment=True, download_name=name)
+    resp.headers["X-Study"] = _STUDY.get()   # fetch_data.py checks it got the study it asked for
     resp.call_on_close(lambda: os.path.exists(tmp.name) and os.remove(tmp.name))
     return resp
 
@@ -1319,7 +1509,7 @@ def admin_export():
 def survey_audio_status():
     """Transcription state of one session's recordings (admin / testing)."""
     ep_id = request.args.get("episode_id", "")
-    path = DATA_DIR / "sessions" / f"web_episodes_{_safe_ep(ep_id)}.json"
+    path = study_dir() / "sessions" / f"web_episodes_{_safe_ep(ep_id)}.json"
     try:
         ep = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
@@ -1334,7 +1524,14 @@ def survey_audio_status():
 # The "Person Obtaining Consent" lines get the researcher's signature picture and the same date.
 # ---------------------------------------------------------------------------
 CONSENT_PDF = APP_ROOT / "static" / "consent" / "consent_form.pdf"
-CONSENT_DIR = DATA_DIR / "consents"
+# Evaluation Study: its own approved form (IRB "Tour_guide_robot_Consent_Virtual_Evaluation"; the IRB copy with the
+# yellow marking taken out, text unchanged). The signature lines sit at the same places on page 4 in both forms.
+CONSENT_PDF_EVALUATION = APP_ROOT / "static" / "consent" / "consent_form_evaluation.pdf"
+
+
+def _consent_pdf() -> Path:
+    return CONSENT_PDF_EVALUATION if _STUDY.get() == "evaluation" and CONSENT_PDF_EVALUATION.exists() else CONSENT_PDF
+def _consent_dir() -> Path: return study_dir() / "consents"
 # "Person Obtaining Consent": the researcher's name in a script font (a picture, baseline at 70% of its height)
 CONSENT_RESEARCHER_SIG = APP_ROOT / "static" / "consent" / "researcher_signature.jpg"
 _C_RSIG = (78.0, 462.0, 40.0)                # x, y of the signature line, picture height
@@ -1445,7 +1642,7 @@ def _signed_consent_pdf(name: str, date: str, strokes, name_jpeg: bytes | None) 
 
     overlay = PdfReader(BytesIO(buf.getvalue())).pages[0]
     out = PdfWriter()
-    out.append(PdfReader(str(CONSENT_PDF)))
+    out.append(PdfReader(str(_consent_pdf())))
     out.pages[len(out.pages) - 1].merge_page(overlay)
     res_buf = BytesIO()
     out.write(res_buf)
@@ -1482,13 +1679,13 @@ def save_consent():
             name_jpeg = None
     try:
         pdf = _signed_consent_pdf(name, date, strokes, name_jpeg)
-        CONSENT_DIR.mkdir(parents=True, exist_ok=True)
+        _consent_dir().mkdir(parents=True, exist_ok=True)
         safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")[:40] or "participant"
         fname = f"consent_{safe_name}_{date[6:]}{date[:2]}{date[3:5]}_{ep_id}.pdf"
-        for old in CONSENT_DIR.glob(f"consent_*_{ep_id}.pdf"):   # signed again in the same session: keep the latest
+        for old in _consent_dir().glob(f"consent_*_{ep_id}.pdf"):   # signed again in the same session: keep the latest
             old.unlink()
-        (CONSENT_DIR / fname).write_bytes(pdf)
-        with (CONSENT_DIR / "index.jsonl").open("a", encoding="utf-8") as f:
+        (_consent_dir() / fname).write_bytes(pdf)
+        with (_consent_dir() / "index.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"name": name, "date": date, "episode_id": ep_id, "file": fname,
                                 "saved_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
                                ensure_ascii=False) + "\n")
@@ -1501,7 +1698,7 @@ def save_consent():
 def consent_copy(ep_id: str):
     """The participant's own signed copy (the session id is a random UUID known only to that browser)."""
     safe = re.sub(r"[^A-Za-z0-9_-]", "", ep_id)[:64]
-    files = sorted(CONSENT_DIR.glob(f"consent_*_{safe}.pdf")) if safe and CONSENT_DIR.exists() else []
+    files = sorted(_consent_dir().glob(f"consent_*_{safe}.pdf")) if safe and _consent_dir().exists() else []
     if not files:
         abort(404)
     return send_file(files[-1], mimetype="application/pdf", as_attachment=True, download_name="consent_form_signed.pdf")
@@ -1529,7 +1726,7 @@ def retrain():
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 NTFY_URL = os.environ.get("NTFY_URL", "https://ntfy.sh").rstrip("/")
 NTFY_NAMES = os.environ.get("NTFY_NAMES", "0") == "1"
-NOTIFIED_FILE = DATA_DIR / "participants" / "notified.json"
+def _nfile() -> Path: return study_dir() / "participants" / "notified.json"
 NOTIFY_STOPPED_S = 30 * 60      # no data for this long in an unfinished session -> "stopped"
 NOTIFY_NO_SURVEY_S = 10 * 60    # tour over, no post-survey for this long -> "tour finished, no post-survey"
 NOTIFY_KINDS = ("start", "complete", "tour_end", "stopped")
@@ -1563,7 +1760,7 @@ def _ntfy(title: str, body: str, tags: str = "") -> bool:
 def _session_summary(ep_id: str):
     """What a notification says about one session (no text of the visitor), or None when there is no file yet."""
     safe = re.sub(r"[^A-Za-z0-9_-]", "", str(ep_id))[:64]
-    path, raw = DATA_DIR / "sessions" / f"web_episodes_{safe}.json", DATA_DIR / "raw" / f"{safe}.jsonl"
+    path, raw = study_dir() / "sessions" / f"web_episodes_{safe}.json", study_dir() / "raw" / f"{safe}.jsonl"
     if not path.exists():
         return None
     try:
@@ -1590,16 +1787,16 @@ def _session_summary(ep_id: str):
 
 def _notify_scan() -> int:
     """One pass: send what is new. Returns the number of messages sent."""
-    if not PARTICIPANT_FILE.exists():
+    if not _pfile().exists():
         return 0
-    people = json.loads(PARTICIPANT_FILE.read_text(encoding="utf-8")).get("people", [])
+    people = json.loads(_pfile().read_text(encoding="utf-8")).get("people", [])
     who = lambda p: p["participant_id"] + (f" {str(p.get('name') or '').strip()[:40]}" if NTFY_NAMES and p.get("name") else "")
     pairs = [(who(p), str(e)) for p in people for e in (p.get("episodes") or []) if p.get("participant_id")]
-    if not NOTIFIED_FILE.exists():   # first run: nothing about the sessions that are already there
-        NOTIFIED_FILE.parent.mkdir(parents=True, exist_ok=True)
-        NOTIFIED_FILE.write_text(json.dumps({e: list(NOTIFY_KINDS) for _, e in pairs}, indent=1), encoding="utf-8")
+    if not _nfile().exists():   # first run: nothing about the sessions that are already there
+        _nfile().parent.mkdir(parents=True, exist_ok=True)
+        _nfile().write_text(json.dumps({e: list(NOTIFY_KINDS) for _, e in pairs}, indent=1), encoding="utf-8")
         return 0
-    done = json.loads(NOTIFIED_FILE.read_text(encoding="utf-8"))
+    done = json.loads(_nfile().read_text(encoding="utf-8"))
     now, sent = time.time(), 0
     for pid, ep_id in pairs:
         had = set(done.get(ep_id) or [])
@@ -1626,18 +1823,21 @@ def _notify_scan() -> int:
                 had.add(kind); sent += 1
         if had != set(done.get(ep_id) or []):
             done[ep_id] = sorted(had)
-            tmp = NOTIFIED_FILE.with_name(NOTIFIED_FILE.name + ".part")
+            tmp = _nfile().with_name(_nfile().name + ".part")
             tmp.write_text(json.dumps(done, indent=1), encoding="utf-8")
-            _replace(tmp, NOTIFIED_FILE)
+            _replace(tmp, _nfile())
     return sent
 
 
 def _notify_loop():
     while True:
-        try:
-            _notify_scan()
-        except Exception as e:
-            print(f"[notify] scan failed: {e}", file=sys.stderr)
+        for study in STUDIES:   # each study has its own registry and its own list of what was announced
+            try:
+                _STUDY.set(study)
+                _notify_scan()
+            except Exception as e:
+                print(f"[notify] scan failed ({study}): {e}", file=sys.stderr)
+        _STUDY.set("collection")
         time.sleep(60)
 
 

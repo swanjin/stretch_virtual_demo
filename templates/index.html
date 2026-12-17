@@ -29,7 +29,7 @@
         <span class="pill">Rater: <b>{{ rater_id }}</b></span>
         <a class="btn ghost" style="padding:8px 14px;text-decoration:none;"
            href="?rater={{ rater_id }}{% if mode != 'deploy' %}&mode=deploy{% endif %}">
-          {{ 'Switch to Research Mode' if mode == 'deploy' else 'Switch to Deploy Mode' }}
+          {{ 'Switch to Data Collection' if mode == 'deploy' else 'Switch to Deploy Mode' }}
         </a>
       {% endif %}
     </div>
@@ -44,7 +44,19 @@
           <span class="stage-chip practice">Georgia Tech · CODA building</span>
           <h1 class="start-title">6th Floor Tour with Mimi</h1>
           <p class="start-sub">A video tour of the 6th floor with Mimi, a tour-guide robot.</p>
-          <form method="GET" action="{{ url_for('index') }}" class="start-form">
+          <!-- Step 1, admin mode only (?admin=1): which study this session belongs to. Without ?admin=1 the page goes
+               straight to the name and the session is in the Data Collection Study; a link with ?mode=evaluation puts
+               a participant in the Evaluation Study. The two studies keep their data apart (app.py STUDIES). -->
+          <div class="start-study" id="startStudy"{% if start_mode %} style="display:none"{% endif %}>
+            <div class="start-study-q">Which study are you taking part in?</div>
+            <div class="start-study-hint">Shown in admin mode only. Participants get a link that names the study.</div>
+            <div class="start-study-row">
+              <button type="button" class="start-study-btn" data-mode="collection">Data Collection Study</button>
+              <button type="button" class="start-study-btn" data-mode="evaluation">Evaluation Study</button>
+            </div>
+          </div>
+          <form method="GET" action="{{ url_for('index') }}" class="start-form" id="startForm"{% if not start_mode %} style="display:none"{% endif %}>
+            <div class="start-picked" id="startPicked"{% if start_mode %} style="display:none"{% endif %}><span id="startPickedName"></span><button type="button" id="startChange">Change</button></div>
             <label for="startName">Your name</label>
             <div class="start-row">
               <input id="startName" name="rater" type="text" placeholder="e.g., Sean Kim" autocomplete="name" required autofocus />
@@ -58,6 +70,22 @@
               var h = document.createElement("input"); h.type = "hidden"; h.name = k; h.value = v;
               document.querySelector(".start-form").appendChild(h);
             });
+            // Step 1 -> step 2: the chosen study goes along as ?mode= (nothing for the Data Collection Study, as before).
+            (function () {
+              var form = document.getElementById("startForm"), box = document.getElementById("startStudy");
+              var setMode = function (m) {
+                var old = form.querySelector('input[name="mode"]'); if (old) old.remove();
+                if (m !== "collection") { var h = document.createElement("input"); h.type = "hidden"; h.name = "mode"; h.value = m; form.appendChild(h); }
+              };
+              Array.prototype.forEach.call(document.querySelectorAll(".start-study-btn"), function (b) {
+                b.addEventListener("click", function () {
+                  setMode(b.getAttribute("data-mode"));
+                  document.getElementById("startPickedName").textContent = b.textContent;
+                  box.style.display = "none"; form.style.display = ""; document.getElementById("startName").focus();
+                });
+              });
+              document.getElementById("startChange").addEventListener("click", function () { form.style.display = "none"; box.style.display = ""; });
+            })();
           </script>
         </div>
       </section>
@@ -153,6 +181,45 @@
       <button type="button" class="gate-go" id="inGo">Start</button>
     </div>
 
+    <!-- Voice sessions only: right after the study overview, before the pre-survey and the consent form. The visitor
+         allows the microphone and says a few words; the card is the talk-button practice card (same design and the same check, app.js setupPractice): it passes only
+         when sound really comes in (app.js micCard).
+         A microphone that is allowed but silent (wrong input device, the system blocking the browser) is found here,
+         not twenty minutes later at the talk-button practice. -->
+    <div class="gate-card wide" id="inMic" style="display:none">
+      <div>
+        <div class="stage-head"><span class="stage-chip practice">Check</span><span class="stage-sub">Microphone and talk button</span></div>
+        <div class="gate-title">Talk button practice</div>
+        <ol class="pr-steps" id="mcSteps">
+          <li id="mcS1"><span><b>Tap</b> the mic button</span></li>
+          <li id="mcS2"><span><b>Say</b> “Hi Mimi, I'm ready for the tour!”</span></li>
+          <li id="mcS3"><span><b>Tap again</b> to send</span></li>
+        </ol>
+        <div class="gate-sub pr-note">During the tour it works the same way. Mimi only hears you
+          between your two taps. You can tap while Mimi is talking to interrupt her.</div>
+      </div>
+      <div class="pr-right">
+        <div class="pr-stage">
+          <div class="pr-label" id="mcLabel">Tap to talk</div>
+          <button type="button" class="vd-btn pr-btn" id="mcBtn" aria-label="Microphone check button">
+            <span class="vd-ring"></span><span class="vd-icon" id="mcIcon"></span>
+          </button>
+          <div class="pr-result" id="mcResult" aria-live="polite"></div>
+          <button type="button" class="pr-play" id="mcPlay" style="display:none">▶ Hear your recording</button>
+        </div>
+        <ul class="mc-help" id="mcHelp" style="display:none">
+          <li>Check that the right microphone is selected and not muted (Mac: System Settings &rarr; Sound &rarr; Input; Windows: Settings &rarr; System &rarr; Sound &rarr; Input). The input level should move when you speak.</li>
+          <li>In the browser, press the icon at the left of the address bar and check the microphone that is chosen there.</li>
+          <li>On a Mac, System Settings &rarr; Privacy &amp; Security &rarr; Microphone must have your browser switched on.</li>
+          <li>Close other programs that use the microphone (video calls), then try again.</li>
+        </ul>
+        <div class="cn-row">
+          <button type="button" class="cn-back" id="mcBack">Back</button>
+          <button type="button" class="gate-go" id="mcGo" disabled>Next</button>
+        </div>
+      </div>
+    </div>
+
     <div class="gate-card in" id="inPre1" style="display:none">
       <div class="stage-head"><span class="stage-chip practice">Pre-survey</span><span class="stage-sub">Part 1 of 2</span></div>
       <div class="gate-title">About you</div>
@@ -206,10 +273,12 @@
   <!-- Consent (research mode, after the pre-survey): key information -> full form -> signature.
        The wording is the consent form's own (static/consent/consent_form.pdf); app.js runs the steps. -->
   <div id="consentGate" class="gate" role="dialog" aria-modal="true" aria-labelledby="cnTitle1">
+    <!-- The wording between {% raw %}{% if mode == 'evaluation' %}{% endraw %} and else is the Evaluation Study's approved consent form
+         (IRB/Consent_Form_virtual_evaluation); the other branch is the Data Collection Study's, unchanged. -->
     <div class="gate-card cn" id="cnKey">
       <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Step 1 of 3</span></div>
       <div class="gate-title" id="cnTitle1">Key information</div>
-      <div class="cn-sub">Study for AI-powered tour guide robot: Virtual Data Collection Study</div>
+      {% if mode == 'evaluation' %}<div class="cn-sub">Study for AI-powered tour guide robot: Virtual System Evaluation Study</div>{% else %}<div class="cn-sub">Study for AI-powered tour guide robot: Virtual Data Collection Study</div>{% endif %}
       <div class="cn-cards">
         <section class="ov-sec"><h3>What am I being asked to do?</h3>
           <ul>
@@ -220,16 +289,19 @@
         <section class="ov-sec"><h3>What is this study about and what will you do?</h3>
           <ul>
             <li>This study looks at how people interact with an AI-powered tour guide robot and how different communication styles affect their experience.</li>
-            <li>You will <b>interact with a virtual robot</b> during an online guided tour and <b>choose the robot responses you prefer</b>.</li>
+{% if mode == 'evaluation' %}            <li>First, you will complete <b>a short survey</b>.</li>
+            <li>Then, you will <b>interact with a virtual robot</b> during an online guided tour.</li>
+            <li>After the interaction, you will complete <b>another survey</b> and take part in <b>a short interview</b>.</li>
+            <li>The whole study will take <b>about 1 hour</b>.</li>{% else %}            <li>You will <b>interact with a virtual robot</b> during an online guided tour and <b>choose the robot responses you prefer</b>.</li>
             <li>After the interaction, you will complete <b>a short survey</b>.</li>
-            <li>The whole study will take <b>up to 1 hour</b>.</li>
+            <li>The whole study will take <b>up to 1 hour</b>.</li>{% endif %}
           </ul></section>
         <section class="ov-sec"><h3>Are there any risks?</h3>
           <ul>
             <li><b>The risks are small</b>, like talking to someone or using a simple machine.</li>
             <li>You might feel a little frustrated if the robot does not respond as expected.</li>
             <li>You might feel a little uncomfortable talking about your thoughts with someone you do not know well.</li>
-            <li>You <b>can skip any questions</b> you do not want to answer in the post-survey.</li>
+{% if mode == 'evaluation' %}            <li>You <b>can skip any questions</b> you do not want to answer.</li>{% else %}            <li>You <b>can skip any questions</b> you do not want to answer in the post-survey.</li>{% endif %}
           </ul></section>
         <section class="ov-sec"><h3>Why might you want to volunteer?</h3>
           <ul>
@@ -240,7 +312,7 @@
           <ul>
             <li><b>No</b>, you do not have to join if you do not want to.</li>
             <li>You <b>can stop at any time</b>.</li>
-            <li>If you stop before completing the study, you will <b>not receive the compensation</b>.</li>
+{% if mode == 'evaluation' %}{% else %}            <li>If you stop before completing the study, you will <b>not receive the compensation</b>.</li>{% endif %}
           </ul></section>
       </div>
       <button type="button" class="gate-go" id="cnKeyGo">Next: full consent form</button>
@@ -249,12 +321,12 @@
     <div class="gate-card cn" id="cnFull" style="display:none">
       <div class="stage-head"><span class="stage-chip practice">Consent</span><span class="stage-sub">Step 2 of 3</span></div>
       <div class="gate-title">Consent form</div>
-      <div class="cn-sub">Please read to the end. <a href="{{ url_for('static', filename='consent/consent_form.pdf') }}" target="_blank" rel="noopener">Open as PDF</a></div>
+      <div class="cn-sub">Please read to the end. <a href="{{ url_for('static', filename='consent/consent_form_evaluation.pdf' if mode == 'evaluation' else 'consent/consent_form.pdf') }}" target="_blank" rel="noopener">Open as PDF</a></div>
       <div class="cn-doc" id="cnDoc" tabindex="0">
         <p class="cn-c"><b>CONSENT DOCUMENT FOR ENROLLING ADULT PARTICIPANTS IN A RESEARCH STUDY</b><br><b>Georgia Institute of Technology</b></p>
         <h3>Project Title:</h3><p>Study for AI-powered tour guide robot</p>
         <h3>Investigators:</h3><p>Jennifer G. Kim, Ph.D. (Principal Investigator), Sehoon Ha, Ph.D. (CO-Principal Investigator), Seung wan Jin</p>
-        <h3>Protocol and Consent Title:</h3><p>Tour_guide_robot_Consent_Virtual_Data_Collection</p>
+        <h3>Protocol and Consent Title:</h3>{% if mode == 'evaluation' %}<p>Tour_guide_robot_Consent_Virtual_Evaluation</p>{% else %}<p>Tour_guide_robot_Consent_Virtual_Data_Collection</p>{% endif %}
         <p>You are being asked to be a volunteer in a research study.</p>
         <h3>Purpose:</h3>
         <p>The purpose of this study is to see how AI-powered tour guide robot interact with people and to understand the social and cognitive benefits of these interactions.</p>
@@ -263,21 +335,28 @@
           <li>Participants must be 18 or older.</li>
           <li>Participants should not be afraid of interacting with robots</li>
           <li>Participants must be proficient in English</li>
-          <li>For the virtual study, you must be willing to engage in up to 1 hour online using a device with a microphone and a stable internet connection.</li>
+{% if mode == 'evaluation' %}          <li>For the virtual study, you must be willing to engage in about 1 hour online using a device with a microphone and a stable internet connection.</li>{% else %}          <li>For the virtual study, you must be willing to engage in up to 1 hour online using a device with a microphone and a stable internet connection.</li>{% endif %}
           <li>Participants must voluntarily consent to participate.</li>
         </ul>
         <h3>Procedures:</h3>
         <p>If you decide to participate, you will:</p>
-        <ul><li>Agree to interact with a virtual robot, choosing the robot responses you prefer during the tour, and to complete a post-survey.</li></ul>
+{% if mode == 'evaluation' %}        <ul><li>Agree to complete pre- and post-surveys, interact with a robot, and participate in an interview.</li></ul>{% else %}        <ul><li>Agree to interact with a virtual robot, choosing the robot responses you prefer during the tour, and to complete a post-survey.</li></ul>{% endif %}
         <h3>Risks or Discomforts:</h3>
-        <p>Risks are small, like everyday activities like talking to someone or using a simple machine. You might feel frustrated if the robot does not respond as expected. You might feel uncomfortable sharing personal thoughts. If you do not want to answer a question in the post-survey, you can skip it.</p>
+        <p>Risks are small, like everyday activities like talking to someone or using a simple machine. You might feel frustrated if the robot does not respond as expected. You might feel uncomfortable sharing personal thoughts. {% if mode == 'evaluation' %}If you do not want to answer a question, you can skip it.</p>{% else %}If you do not want to answer a question in the post-survey, you can skip it.</p>{% endif %}
         <h3>Benefits:</h3>
         <p>You might not get direct benefits, but your participation will help researchers understand and improve AI-powered tour guide robot. You will receive $10 in cash or a gift card for completing the study. U.S. Tax Law requires that a 1099-misc be issued if U.S. tax residents receive $600 or more per calendar year. If non-U.S. tax residents receive more than $75, mandatory 30% withholding is required. Your address and Tax I.D. may be collected for compensation purposes only. This information will be shared only with the Georgia Tech department that issues compensation, if any, for your participation.</p>
+{% if mode == 'evaluation' %}
+        <h3>Use of Photographs, Audio, or Video Recordings:</h3>
+        <ul>
+          <li>Audio and video recordings will not be stored during the study. If you speak to the robot, your voice will be used only for real-time speech recognition, and your conversation with the robot will be saved as a text transcript under a participant ID.</li>
+        </ul>
+{% else %}
         <h3>Use of Photographs, Audio, or Video Recordings:</h3>
         <ul>
           <li>No video recordings or photographs will be made. During the tour, audio will not be stored: if you speak to the robot, your voice will be used only for real-time speech recognition, and your conversation with the robot will be saved as a text transcript under a participant ID.</li>
           <li>In the post-survey, you may answer the questions by voice. These answers will be audio-recorded, stored securely under a participant ID, and transcribed into text for analysis. The recordings will be used only by the research team and will not be published. They will be deleted after transcription. If you do not want your voice to be recorded, you can type your answers instead.</li>
         </ul>
+{% endif %}
         <h3>Confidentiality:</h3>
         <p>Your personal information will be kept private. The data will be coded and stored securely. Your name will not appear in any published results. The Georgia Institute of Technology IRB and the Office of Human Research Protections may look over study records during required reviews.</p>
         <h3>Costs to You:</h3>
@@ -344,17 +423,18 @@
          The pictures and names are filled in by app.js from /tour_content. -->
     <div class="gate-card ov brief" id="gateOverview" style="display:none">
       <!-- First screen: only the outline of the two stages. The details come right before each part. -->
-      <div class="gate-title">How this session works</div>
+      <div class="gate-title">How the tour works</div>
       <div class="ov-grid p2">
         <section class="ov-sec" id="ovSec1">
-          <div class="ov-head"><span class="stage-chip practice">Stage 1</span><b class="ov-stage">Practice session</b></div>
+          <div class="ov-head"><span class="stage-chip practice">Stage 1</span><b class="ov-stage">Practice</b><span class="ov-count" id="ovCount1"></span></div>
+          <div class="ov-line" id="ovLine1">Get used to talking with the robot.</div>
           <ol class="ov-list">
             <li id="ovMic"><b>Talk button</b></li>
-            <li><b>Robot personas</b></li>
           </ol>
         </section>
         <section class="ov-sec">
           <div class="ov-head"><span class="stage-chip tour">Stage 2</span><b class="ov-stage">Main tour</b><span class="ov-count" id="ovCount"></span></div>
+          <div class="ov-line" id="ovLine2">The robot guides you around the 6th floor.</div>
         </section>
       </div>
       <button type="button" class="gate-go" id="ovGo">Next</button>
@@ -588,7 +668,7 @@
   </div>
   {% endif %}
 
-  <script>window.APP = { mode: "{{ mode | default('research') }}", rater: "{{ rater_id | default('') }}", abSwap: {{ 'true' if ab_swap else 'false' }} };</script>
+  <script>window.APP = { mode: "{{ mode | default('collection') }}", rater: "{{ rater_id | default('') }}", abSwap: {{ 'true' if ab_swap else 'false' }} };</script>
   <script src="{{ url_for('static', filename='realtime-voice.js') }}"></script>
   <script src="{{ url_for('static', filename='text-chat.js') }}"></script>
   <script src="{{ url_for('static', filename='app.js') }}"></script>

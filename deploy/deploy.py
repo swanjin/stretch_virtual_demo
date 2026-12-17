@@ -116,7 +116,7 @@ def pack() -> bytes:
 
 def idle_seconds(c):
     """Seconds since participant data was last written on the server; None when there is none."""
-    out = sh(c, "last=$(sudo sh -c 'find " + " ".join(f"{APP}/data/{d}" for d in ("sessions", "survey_audio", "consents")) +
+    out = sh(c, "last=$(sudo sh -c 'find " + " ".join(f"{APP}/data/{d}" for d in ("sessions", "survey_audio", "consents", "evaluation/sessions", "evaluation/survey_audio", "evaluation/consents")) +
              " -type f -printf \"%T@\\n\" 2>/dev/null | sort -n | tail -1')\n"
              "[ -n \"$last\" ] && echo $(( $(date +%s) - ${last%.*} )) || echo none", capture=True).strip()
     return None if out in ("", "none") else int(out)

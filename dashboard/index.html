@@ -78,7 +78,7 @@
     <button data-view="overview" class="on">Overview</button><button data-view="time">Time</button>
     <button data-view="tokens">Tokens</button><button data-view="pre">Pre-survey</button>
   </nav>
-  <label class="muted">Data <select id="set"><option value="remote">Participants (server)</option><option value="claude10">Claude agents, 10 visitors</option></select></label>
+  <label class="muted">Data <select id="set"><option value="remote">Data Collection Study (server)</option><option value="evaluation">Evaluation Study (server)</option><option value="claude10">Claude agents, 10 visitors</option></select></label>
   <span id="fetch" class="muted"></span>
   <span id="pipe" class="muted"></span>
   <button id="refresh" title="Rebuild the tables and the metrics now">Recompute</button>
@@ -515,7 +515,7 @@ async function load() {
 $("set").addEventListener("change", () => { lastKey = ""; lastX = ""; load(); });
 $("refresh").addEventListener("click", async () => { $("refresh").disabled = true; await fetch("/api/refresh?data=" + $("set").value, { method: "POST" }); setTimeout(load, 800); });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { lastKey = ""; lastX = ""; load(); });
-if (new URLSearchParams(location.search).get("data") === "claude10") $("set").value = "claude10";
+{ const want = new URLSearchParams(location.search).get("data"); if (want === "claude10" || want === "evaluation") $("set").value = want; }
 </script>
 <script src="/tabs.js"></script>
 <script>load(); setInterval(load, 10000);</script>

@@ -820,7 +820,7 @@ body.m:not(:has(.gate.show)) #adminNav { top: calc(62px + env(safe-area-inset-to
 .gate-card.wide .stage-sub { font-size: 14px; }
 @media (max-height: 460px) { .stage-head { margin-bottom: 6px; } .stage-sub { font-size: 14px; } }
 /* Mic check and talk-button practice were sized for a phone; on a large screen bring them up to the size of the other stage screens. */
-@media (min-width: 900px) and (min-height: 600px) { #gateCheck, #gatePractice { zoom: 1.45; } }
+@media (min-width: 900px) and (min-height: 600px) { #gateCheck, #gatePractice, #inMic { zoom: 1.45; } }
 
 /* ================================================================== theme-warm
    One visual system for every screen: warm neutral surfaces, serif titles, sans body, one accent.
@@ -1418,3 +1418,22 @@ body.m #progress .stop-no { opacity: .9; }
 #stopSurvey .sv-lead { grid-column: 1 / -1; }
 /* First screen: the times sit on one line across the steps, however many lines each description takes. */
 @media (min-width: 621px) { .st-flow .st-t { margin-top: auto; padding-top: 2px; } }
+
+/* Start page, step 1: the study (Data Collection / Evaluation) is chosen before the name. */
+.start-study { width: 100%; }
+.start-study-q { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+.start-study-hint { font-size: 14px; color: var(--d-muted); margin: 0 0 14px; }
+.start-study-row { display: flex; flex-direction: column; gap: 10px; }
+.start-study-btn { width: 100%; padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,.22); background: rgba(255,255,255,.06);
+  color: inherit; font: 600 16px system-ui, sans-serif; text-align: left; cursor: pointer; }
+.start-study-btn:hover, .start-study-btn:focus-visible { border-color: #D97757; background: rgba(217,119,87,.14); outline: none; }
+.start-picked { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 14px; font-weight: 600; }
+.start-picked button { border: 0; background: none; color: var(--d-muted); font: inherit; font-weight: 400; text-decoration: underline; cursor: pointer; padding: 0; }
+
+/* Microphone check card (intro, after the study overview): the talk-button practice card's design. */
+#introGate #inMic { margin: auto; }
+.mc-help { margin: 0 0 14px; padding: 12px 14px 12px 30px; border-radius: 10px; background: rgba(255,170,60,.1); border: 1px solid rgba(255,170,60,.35); font-size: 13px; line-height: 1.45; text-align: left; }
+.mc-help li + li { margin-top: 6px; }
+
+/* "How the tour works": one line under each stage. */
+.ov-line { margin: 8px 0 0; font-size: 15px; line-height: 1.4; color: var(--d-muted); }
